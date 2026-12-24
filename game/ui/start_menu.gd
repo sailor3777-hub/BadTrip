@@ -1,0 +1,154 @@
+extends Node3D
+## Главное меню: DEATHMATCH > противники, счёт, время. Фоном сама арена.
+
+const Carbon = preload("res://ui/carbon.gd")
+const Rules = preload("res://core/rules.gd")
+const Room = preload("res://world/test_room.gd")
+const Body = preload("res://enemies/gunner_body.gd")
+const WIDTH := 480.0
+
+var _cam := Camera3D.new()
+var _body := Body.new()
+var _t := 0.0
+var _home: Control
+var _setup: Control
+var _loading: Control
+var _buttons := {}
+var _sliders := {}
+
+
+func _ready() -> void:
+	get_tree().paused = false
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	Rules.load_saved()
+	add_child(Room.new())
+	_cam.fov = 60.0
+	add_child(_cam)
+	_cam.make_current()
+	_body.position = Vector3(2.6, 0, 21.5)
+	add_child(_body)
+	_body.setup(_body, 0.0)
+	var lamp := OmniLight3D.new()
+	lamp.position = Vector3(1.2, 2.4, 24.0)
+	lamp.light_color = Color(0.75, 0.85, 1.0)
+	lamp.light_energy = 2.5
+	lamp.omni_range = 6.0
+	add_child(lamp)
+	_process(0.0)
+
+	var ui := CanvasLayer.new()
+	add_child(ui)
+	var title := Title.new()
+	title.position = Vector2(110, 90)
+	title.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	ui.add_child(title)
+
+	_home = _plate(ui)
+	_button(_home, "DEATHMATCH", func() -> void: _open(true))
+	_button(_home, "ТРЕНИРОВКА", func() -> void: _start(false))
+	_button(_home, "ВЫХОД", func() -> void: get_tree().quit())
+	_setup = _plate(ui)
+	_setup.get_child(0).add_child(_label("DEATHMATCH", 24))
+	for key: String in Rules.PARAMS:
+		var s := Carbon.LedSlider.new(Rules.PARAMS[key], Rules.value(key))
+		s.value_changed.connect(func(v: float) -> void: Rules.put(key, v))
+		_sliders[key] = s
+		_setup.get_child(0).add_child(s)
+	_button(_setup, "В БОЙ", func() -> void: _start(true))
+	_button(_setup, "НАЗАД", func() -> void: _open(false))
+	for plate: Control in [_home, _setup]:
+		plate.size.y = plate.get_child(0).get_combined_minimum_size().y + 64
+	_open(false)
+
+	var black := ColorRect.new()
+	black.color = Color("06120d")
+	black.set_anchors_preset(Control.PRESET_FULL_RECT)
+	var wait := _label("ЗАГРУЗКА…", 40)
+	wait.add_theme_color_override("font_color", Carbon.LED)
+	wait.set_anchors_preset(Control.PRESET_FULL_RECT)
+	wait.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	wait.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	black.add_child(wait)
+	black.visible = false
+	ui.add_child(black)
+	_loading = black
+
+
+func _process(delta: float) -> void:
+	_t += delta
+	_cam.position = Vector3(sin(_t * 0.13) * 0.7, 1.55 + sin(_t * 0.21) * 0.08, 25.6)
+	_cam.look_at(Vector3(0.9, 1.25, 20.0))
+
+
+func _physics_process(delta: float) -> void:
+	# Стоит, иногда вскидывает оружие.
+	var aim := Vector3(-6.0, 1.4, 27.0) if fmod(_t, 11.0) > 6.0 else Vector3.INF
+	_body.pose(delta, Vector3.ZERO, PI - 0.35, aim, 0.0)
+
+
+func _input(event: InputEvent) -> void:
+	if not event is InputEventKey or not event.pressed or event.echo or _loading.visible:
+		return
+	if get_viewport().gui_get_focus_owner() is LineEdit:
+		return
+	match event.physical_keycode:
+		KEY_F11:
+			Tuning.toggle_fullscreen()
+		KEY_ESCAPE:
+			_open(false)
+
+
+func _open(setup: bool) -> void:
+	_home.visible = not setup
+	_setup.visible = setup
+
+
+func _start(deathmatch: bool) -> void:
+	Rules.deathmatch = deathmatch
+	if deathmatch:
+		Rules.save()
+	_loading.visible = true
+	# Два кадра, чтобы надпись успела появиться до тяжёлой загрузки.
+	await get_tree().process_frame
+	await RenderingServer.frame_post_draw
+	get_tree().change_scene_to_file(Rules.GAME)
+
+
+func _plate(ui: Node) -> Control:
+	var plate := Carbon.Plate.new()
+	plate.position = Vector2(110, 330)
+	plate.size = Vector2(WIDTH, 100)
+	var box := VBoxContainer.new()
+	box.set_anchors_preset(Control.PRESET_FULL_RECT)
+	box.offset_left = 34
+	box.offset_right = -34
+	box.offset_top = 32
+	box.offset_bottom = -32
+	box.add_theme_constant_override("separation", 18)
+	plate.add_child(box)
+	ui.add_child(plate)
+	return plate
+
+
+func _button(plate: Control, caption: String, action: Callable) -> void:
+	var b := Carbon.LedButton.new(caption)
+	b.custom_minimum_size.y = 54
+	b.pressed.connect(action)
+	plate.get_child(0).add_child(b)
+	_buttons[caption] = b
+
+
+func _label(text: String, size: int) -> Label:
+	var l := Label.new()
+	l.text = text
+	l.add_theme_font_override("font", Carbon.label_font())
+	l.add_theme_font_size_override("font_size", size)
+	l.add_theme_color_override("font_color", Carbon.ENGRAVE)
+	return l
+
+
+class Title extends Control:
+	const Carbon = preload("res://ui/carbon.gd")
+
+	func _draw() -> void:
+		Carbon.glow_text(self, Vector2(0, 130), "BADTRIP", 130, Carbon.LED, 2.0)

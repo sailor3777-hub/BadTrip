@@ -1,0 +1,816 @@
+extends Node
+## Проверка движения в настоящей комнате. Один случай на процесс, их можно пускать параллельно:
+## godot --headless --fixed-fps 120 --path game res://tests/movement_test.tscn -- run
+
+const Rules = preload("res://core/rules.gd")
+
+var p: CharacterBody3D
+var ok := true
+var director: Node3D
+
+
+func _ready() -> void:
+	Tuning.reset()
+	var args := OS.get_cmdline_user_args()
+	var case := args[0] if args.size() > 0 else ""
+	Rules.deathmatch = case.begins_with("dm_")
+	var main: Node = load("res://main.tscn").instantiate()
+	director = main.get_node("Director")
+	director.manual = true
+	add_child(main)
+	p = main.get_node("Player")
+	await ticks(30)
+	if has_method("case_" + case):
+		await call("case_" + case)
+	else:
+		check("известный случай: " + case, false)
+	print("%s %s" % ["PASS" if ok else "FAIL", case])
+	get_tree().quit(0 if ok else 1)
+
+
+func case_run() -> void:
+	hold("forward")
+	await ticks(120)
+	check("бег %.2f м/с, ждём 10" % p.horizontal_speed(), absf(p.horizontal_speed() - 10.0) < 0.3)
+	var diag := 0.0
+	hold("right")
+	await ticks(60)
+	diag = p.horizontal_speed()
+	check("по диагонали %.2f, не быстрее бега" % diag, diag > 9.3 and diag < 10.05)
+	drop_all()
+	await ticks(120)
+	check("остановка: %.3f" % p.horizontal_speed(), p.horizontal_speed() < 0.05)
+
+
+func case_strafe() -> void:
+	var dist := {}
+	for stop: float in [0.0, 8.0]: # 0: старое поведение, одно общее трение
+		Tuning.values.strafe_stop = stop
+		drop_all()
+		place(Vector3(-12, 0.05, 26))
+		await ticks(10)
+		hold("right")
+		await ticks(120)
+		var v: float = p.horizontal_speed()
+		check("стрейф %.2f м/с, ждём 9.2" % v, absf(v - 9.2) < 0.15)
+		drop_all()
+		var x := p.global_position.x
+		await ticks(120)
+		dist[stop] = p.global_position.x - x
+	check("тормозной путь: был %.2f м, стал %.2f м" % [dist[0.0], dist[8.0]], dist[8.0] < dist[0.0] * 0.75)
+	# Короткий шажок с зажатым наклоном: так выглядывают из-за угла.
+	var tap := {}
+	for lean_key: String in ["", "lean_right"]:
+		place(Vector3(0, 0.05, 26))
+		await ticks(10)
+		if lean_key != "":
+			hold(lean_key)
+		hold("right")
+		await ticks(12)
+		Input.action_release("right")
+		await ticks(90)
+		tap[lean_key] = p.global_position.x
+		drop_all()
+	check("шажок 0.1 с: обычный %.2f м, с наклоном %.2f м" % [tap[""], tap["lean_right"]], tap["lean_right"] < tap[""] * 0.7)
+
+
+func case_jump() -> void:
+	var y0 := p.global_position.y
+	var top := y0
+	Tuning.auto_hop = false
+	hold("jump")
+	var takeoffs := 0
+	var was_floor := true
+	for i in 240:
+		await ticks(1)
+		top = maxf(top, p.global_position.y)
+		if was_floor and not p.is_on_floor():
+			takeoffs += 1
+		was_floor = p.is_on_floor()
+	check("высота %.2f м, ждём 1.4" % (top - y0), absf(top - y0 - 1.4) < 0.08)
+	check("без автопрыжка прыжков: %d" % takeoffs, takeoffs == 1)
+
+
+func case_hop() -> void:
+	# Стрейф-распрыжка: вправо + плавный поворот вправо, вторая половина прыжка зеркально.
+	place(Vector3(0, 0.05, 30))
+	hold("forward")
+	await ticks(60)
+	Input.action_release("forward")
+	hold("jump")
+	var best := 0.0
+	for i in 480:
+		var right := (i / 40) % 2 == 0
+		Input.action_release("left" if right else "right")
+		hold("right" if right else "left")
+		# Держим ввод поперёк скорости: так делает рука хорошего игрока.
+		var dir := atan2(-p.velocity.x, -p.velocity.z)
+		p.yaw = dir + (0.01 if right else -0.01)
+		await ticks(1)
+		best = maxf(best, p.horizontal_speed())
+		if p.global_position.z < 0.0 or p.is_on_wall():
+			break
+	check("распрыжкой %.1f м/с, ждём больше 13" % best, best > 13.0)
+
+
+func case_hop_pit() -> void:
+	# Разгон распрыжкой должен позволять перелететь яму. Точку отрыва подбираем стартом.
+	var crossed := 0
+	for n in 12:
+		drop_all()
+		place(Vector3(0, 0.05, 31.0 - n * 1.0))
+		p.yaw = 0.0
+		hold("forward")
+		await ticks(50)
+		Input.action_release("forward")
+		hold("jump")
+		for i in 420:
+			var right := ((i + 20) / 40) % 2 == 0
+			Input.action_release("left" if right else "right")
+			hold("right" if right else "left")
+			p.yaw = atan2(-p.velocity.x, -p.velocity.z) + (0.01 if right else -0.01)
+			await ticks(1)
+			if p.global_position.y < -0.5 or p.is_on_wall():
+				break
+			if p.global_position.z < -13.5:
+				crossed += 1
+				break
+	check("яма перепрыгнута в %d заходах из 12" % crossed, crossed > 0)
+
+
+func case_stairs() -> void:
+	place(Vector3(-19, 0.05, -5))
+	hold("forward")
+	var slow := 99.0
+	for i in 170:
+		await ticks(1)
+		if i > 40 and p.global_position.z > -17.0:
+			slow = minf(slow, p.horizontal_speed())
+	check("поднялся на %.2f, ждём 3" % p.global_position.y, absf(p.global_position.y - 3.0) < 0.05)
+	check("не спотыкался: минимум %.1f м/с" % slow, slow > 8.5)
+
+
+func case_ramps() -> void:
+	place(Vector3(19, 0.05, -1))
+	hold("forward")
+	await ticks(260)
+	check("длинная рампа: %.2f, ждём 4" % p.global_position.y, absf(p.global_position.y - 4.0) < 0.05)
+	place(Vector3(19.5, 0.05, 18))
+	await ticks(130)
+	# Рампа на 3 м, потом площадка и спуск: смотрим максимум за проход.
+	place(Vector3(19.5, 0.05, 18))
+	var top := 0.0
+	for i in 130:
+		await ticks(1)
+		top = maxf(top, p.global_position.y)
+	check("крутая рампа: %.2f, ждём 3" % top, top > 2.95 and top < 4.0)
+
+
+func case_pit() -> void:
+	place(Vector3(0, -2.95, -8.5))
+	p.yaw = -PI / 2
+	hold("forward")
+	await ticks(200)
+	check("вышел из ямы: %.2f" % p.global_position.y, absf(p.global_position.y) < 0.05)
+	place(Vector3(0, 0.05, 6))
+	p.yaw = 0.0
+	var fell := false
+	for i in 320:
+		if p.global_position.z < -3.6:
+			hold("jump")
+		await ticks(1)
+		fell = fell or p.global_position.y < -1.0
+	check("обычным бегом яма не перепрыгивается", fell)
+
+
+func case_crouch() -> void:
+	hold("crouch")
+	hold("forward")
+	await ticks(90)
+	check("в приседе %.2f м/с, ждём 4" % p.horizontal_speed(), absf(p.horizontal_speed() - 4.0) < 0.2)
+	check("глаза на %.2f, ждём 1.0" % p.eye_height(), absf(p.eye_height() - 1.0) < 0.02)
+	drop_all()
+	await ticks(60)
+	check("встал: %.2f" % p.eye_height(), not p.crouched and absf(p.eye_height() - 1.6) < 0.02)
+	place(Vector3(-13.5, 0.05, 23))
+	hold("forward")
+	await ticks(90)
+	check("стоя в лаз не войти: z %.1f" % p.global_position.z, p.global_position.z > 21.0)
+	hold("crouch")
+	await ticks(120)
+	Input.action_release("crouch")
+	await ticks(20)
+	var z := p.global_position.z
+	check("в лазу z %.1f не встаёт" % z, p.crouched and z > 14.0 and z < 21.0)
+	await ticks(240)
+	check("после лаза встал", not p.crouched and p.global_position.z < 14.0)
+
+
+func case_crouch_jump() -> void:
+	Tuning.auto_hop = false
+	for mode: String in ["jump", "crouch_jump", "together", "crouch_first"]:
+		drop_all()
+		place(Vector3(11.5, 0.05, 29.0))
+		hold("forward")
+		while p.global_position.z > 24.6:
+			await ticks(1)
+		if mode == "crouch_first":
+			hold("crouch")
+			await ticks(7)
+		hold("jump")
+		if mode == "together":
+			hold("crouch")
+		var landed := 0.0
+		for i in 80:
+			if i == 12 and mode == "crouch_jump":
+				hold("crouch")
+			await ticks(1)
+			if p.is_on_floor():
+				landed = maxf(landed, p.global_position.y)
+		var on_top := absf(landed - 1.8) < 0.05
+		check("%s: приземлился на %.2f" % [mode, landed], on_top == (mode != "jump"))
+	# Дёрганье приседа в воздухе не должно поднимать выше.
+	drop_all()
+	place(Vector3(0, 0.05, 26))
+	await ticks(10)
+	hold("jump")
+	var top := 0.0
+	for i in 100:
+		if i > 3:
+			if i % 4 < 2:
+				hold("crouch")
+			else:
+				Input.action_release("crouch")
+		await ticks(1)
+		top = maxf(top, p.global_position.y)
+	check("частый присед: %.2f, не выше 2.0" % top, top < 2.05)
+
+
+func case_lean() -> void:
+	hold("lean_left")
+	await ticks(60)
+	check("влево %.2f" % p.lean, absf(p.lean + 0.6) < 0.02)
+	Input.action_release("lean_left")
+	hold("lean_right")
+	await ticks(60)
+	check("вправо %.2f" % p.lean, absf(p.lean - 0.6) < 0.02)
+	check("тело на месте", absf(p.global_position.x) < 0.01)
+	place(Vector3(23.55, 0.05, 26))
+	await ticks(30)
+	check("у стены только %.2f" % p.lean, p.lean < 0.3)
+	drop_all()
+	await ticks(90)
+	check("вернулся: %.3f" % p.lean, absf(p.lean) < 0.01)
+
+
+func case_pistol() -> void:
+	var gun: Node3D = p.weapon
+	place(Vector3(0, 0.05, 26))
+	p.yaw = PI # смотрим в южную стену, z = 32
+	Tuning.values.pistol_spread = 0.0
+	await ticks(30)
+	gun.pull_trigger()
+	await ticks(3)
+	check("один щелчок, один патрон: %d" % gun.ammo, gun.ammo == 14)
+	check("след на стене под прицелом: %s" % gun.fx.last_hit, gun.fx.last_hit.distance_to(Vector3(0, 1.6, 32)) < 0.03)
+	check("прицел подбросило", p.recoil.x > 0.01)
+	await ticks(120)
+	check("прицел вернулся", p.recoil.x < 0.001)
+	# Щёлкаем каждый тик целую секунду: темп ограничен затвором.
+	var before: int = gun.ammo
+	for i in 120:
+		gun.pull_trigger()
+		await ticks(1)
+	var shots: int = before - gun.ammo
+	check("за секунду %d выстрелов, не больше 10" % shots, shots >= 8 and shots <= 10)
+	while gun.ammo > 0:
+		gun.pull_trigger()
+		await ticks(15)
+	var holes: int = gun.fx.hole_count
+	check("следов %d из 15" % holes, holes == 15)
+	check("пустой: затвор открыт", gun._model.slide.position.z > 0.03)
+	gun.pull_trigger()
+	await ticks(10)
+	check("пустой не стреляет, но перезаряжается", gun.fx.hole_count == holes and gun.reloading)
+	gun.pull_trigger()
+	await ticks(200)
+	check("снова %d, затвор закрыт" % gun.ammo, gun.ammo == 15 and gun._model.slide.position.z < 0.001)
+	# Стреляем больше запаса следов и гильз: ничего не должно копиться.
+	for i in 100:
+		gun.ammo = 15
+		gun.pull_trigger()
+		await ticks(15)
+	check("следов в памяти %d, гильз %d" % [gun.fx._holes.size(), gun.fx._shells.size()], gun.fx._holes.size() == 80 and gun.fx._shells.size() == 24)
+	var click := InputEventMouseButton.new()
+	click.button_index = MOUSE_BUTTON_LEFT
+	click.pressed = true
+	p.mouse_look = false
+	gun.ammo = 15
+	gun._unhandled_input(click)
+	await ticks(20)
+	check("при открытом меню не стреляет", gun.ammo == 15)
+
+
+func aim_and_fire(at: Vector3) -> void:
+	await ticks(60)
+	var to: Vector3 = at - (p.global_position + Vector3.UP * p.eye_height())
+	p.yaw = atan2(-to.x, -to.z)
+	p.pitch = atan2(to.y, Vector2(to.x, to.z).length())
+	await ticks(2)
+	p.weapon.pull_trigger()
+	await ticks(3)
+
+
+func case_enemy_sight() -> void:
+	# Игрок за стенкой (x от 10 до 13, z от 0 до 0.6), враг по другую сторону.
+	place(Vector3(12.4, 0.05, 1.4))
+	var g: Node3D = director.spawn_at(Vector3(12.4, 0.05, -11))
+	g._yaw = PI
+	g._wait = 999.0
+	await ticks(120)
+	check("сквозь стену не видит", not g.sees and g.state == g.State.IDLE)
+	place(Vector3(13.45, 0.05, 1.4))
+	p.yaw = 0.0
+	await ticks(60)
+	var body_seen: bool = g.sees
+	check("вышел из-за стенки: видит", body_seen and g.state != g.State.IDLE)
+	g.queue_free()
+	# За спиной: не видит, но слышит выстрел.
+	place(Vector3(0, 0.05, 26))
+	g = director.spawn_at(Vector3(2, 0.05, 16))
+	g._yaw = 0.0
+	g._wait = 999.0
+	await ticks(90)
+	check("спиной не видит", g.state == g.State.IDLE)
+	p.weapon.pull_trigger()
+	await ticks(30)
+	check("услышал выстрел", g.state != g.State.IDLE)
+
+
+func case_enemy_lean() -> void:
+	# Тело за укрытием, торчит только голова: враг видит её и может в неё попасть.
+	place(Vector3(12.45, 0.05, 1.4))
+	var g: Node3D = director.spawn_at(Vector3(12.9, 0.05, -11))
+	g.set_physics_process(false)
+	await ticks(20)
+	check("без наклона скрыт", not g._can_see())
+	hold("lean_right")
+	await ticks(60)
+	g._yaw = PI
+	check("голова с наклоном видна", g._can_see() and g._aim.distance_to(p.head_point()) < 0.01)
+	var bolt: Node3D = g.Bolt.new()
+	bolt.player = p
+	director.add_child(bolt)
+	var from: Vector3 = g.global_position + Vector3.UP * 1.7
+	bolt.launch(from, (p.head_point() - from).normalized())
+	await ticks(120)
+	check("попал в торчащую голову: здоровье %.0f" % p.health, p.health == 90.0)
+
+
+func case_enemy_chase() -> void:
+	# Со второго этажа по лестнице, вокруг ямы, через всю комнату.
+	place(Vector3(0, 0.05, 20))
+	p.health = 1e9
+	var g: Node3D = director.spawn_at(Vector3(-20, 3.05, -28))
+	await ticks(10)
+	g.state = g.State.HUNT
+	g._lost_for = 0.0
+	var best := INF
+	var low := INF
+	for i in 1500:
+		g._lost_for = minf(g._lost_for, 3.0)
+		await ticks(1)
+		low = minf(low, g.global_position.y)
+		best = minf(best, g.global_position.distance_to(p.global_position))
+		if best < 15.5:
+			break
+	check("дошёл: ближе %.1f м" % best, best < 15.5)
+	check("в яму не упал: %.2f" % low, low > -0.3)
+	# Наверх по лестнице тоже умеет.
+	g.queue_free()
+	place(Vector3(-22, 3.05, -29))
+	g = director.spawn_at(Vector3(-19, 0.05, -6))
+	await ticks(10)
+	g.state = g.State.HUNT
+	var top := 0.0
+	for i in 1500:
+		g._lost_for = minf(g._lost_for, 3.0)
+		g.state = g.State.HUNT # не отвлекаться на бой, проверяем дорогу
+		await ticks(1)
+		top = maxf(top, g.global_position.y)
+		if top > 2.95:
+			break
+	check("поднялся по лестнице: %.2f" % top, top > 2.9)
+
+
+func case_enemy_fight() -> void:
+	# Стоячий игрок погибает, бегущий вбок получает заметно меньше.
+	var lost := {}
+	for mode: String in ["stand", "strafe"]:
+		drop_all()
+		place(Vector3(0, 0.05, 28))
+		p.health = 1000.0
+		var g: Node3D = director.spawn_at(Vector3(0, 0.05, 17))
+		g.sees = true
+		g.alert()
+		var dir := 1
+		for i in 1200:
+			if mode == "strafe":
+				if p.global_position.x > 3.5:
+					dir = -1
+				elif p.global_position.x < -3.5:
+					dir = 1
+				hold("right" if dir > 0 else "left")
+				Input.action_release("left" if dir > 0 else "right")
+			await ticks(1)
+		lost[mode] = 1000.0 - p.health
+		g.queue_free()
+		await ticks(10)
+	check("за 10 с урон стоячему %.0f, бегущему %.0f" % [lost.stand, lost.strafe], lost.stand >= 60.0 and lost.strafe < lost.stand * 0.6)
+	drop_all()
+	# С открытым меню не стреляет.
+	place(Vector3(0, 0.05, 28))
+	p.health = 100.0
+	p.mouse_look = false
+	var calm: Node3D = director.spawn_at(Vector3(0, 0.05, 17))
+	calm.alert()
+	await ticks(400)
+	check("при открытом меню не стреляет", p.health == 100.0)
+	p.mouse_look = true
+
+
+func case_enemy_posture() -> void:
+	# Настоящий бой: корпус не складывается, ствол смотрит на игрока, зоны попаданий сидят на теле.
+	place(Vector3(0, 0.05, 28))
+	p.health = 1e9
+	var g: Node3D = director.spawn_at(Vector3(0, 0.05, 17))
+	g.alert()
+	var body: Node3D = g._body
+	var low := INF
+	var off := 0.0
+	var aim_off := 0.0
+	var shin := 0.0
+	for i in 900:
+		await ticks(1)
+		if i % 90 == 0:
+			g.hit_part(g.parts.shin_l if i % 180 == 0 else g.parts.chest, 0.01, g.parts.chest.global_position, Vector3(0, 0, -1))
+		low = minf(low, g.parts.head.global_position.y - g.global_position.y)
+		var knee: Vector3 = body.skeleton.global_transform * body.skeleton.get_bone_global_pose(body.skeleton.find_bone("calf_l")).origin
+		var ankle: Vector3 = body.skeleton.global_transform * body.skeleton.get_bone_global_pose(body.skeleton.find_bone("foot_l")).origin
+		off = maxf(off, g.parts.shin_l.global_position.distance_to((knee + ankle) * 0.5))
+		shin = maxf(shin, absf(knee.distance_to(ankle) - 0.4296))
+		if g.state == g.State.FIGHT and g.sees and body._raise == 1.0 and body._kick == 0.0 and i % 90 > 60:
+			aim_off = maxf(aim_off, rad_to_deg((-body.gun.global_basis.z).angle_to(g._aim - body.gun.global_position)))
+	check("голова не ниже %.2f м" % low, low > 1.35)
+	check("зона голени на голени: %.3f м, кость не тянется: %.3f м" % [off, shin], off < 0.06 and shin < 0.01)
+	check("ствол на цели: ошибка до %.1f°" % aim_off, aim_off < 6.0)
+
+
+func case_enemy_smooth() -> void:
+	# Игрок мечется за укрытие и обратно: ни ноги, ни руки врага не должны дёргаться рывком.
+	p.health = 1e9
+	var g: Node3D = director.spawn_at(Vector3(0, 0.05, 15))
+	g._yaw = PI
+	var body: Node3D = g._body
+	var legs := 0.0
+	var hand := 0.0
+	var was_twist := 0.0
+	var was := Vector3.INF
+	for i in 1800:
+		if i % 150 == 0:
+			place([Vector3(0, 0.05, 28), Vector3(-7, 0.05, 2.5), Vector3(8, 0.05, 26), Vector3(-13.5, 0.05, 22)][(i / 150) % 4])
+		await ticks(1)
+		var at: Vector3 = body.skeleton.get_bone_global_pose(body._bones.hand_r).origin
+		if i > 60:
+			legs = maxf(legs, absf(wrapf(body.twist - was_twist, -PI, PI)) * 120.0)
+			hand = maxf(hand, at.distance_to(was) * 120.0)
+		was_twist = body.twist
+		was = at
+	check("ноги поворачиваются до %.0f рад/с, кисть до %.1f м/с" % [legs, hand], legs < 17.0 and hand < 18.0) # отдача сама даёт около 13
+
+
+func case_fps_entry() -> void:
+	# Число в меню набирается руками. Файл настроек не трогаем.
+	var menu: CanvasLayer = p.get_parent().get_node("Menu")
+	check("стандартно %.0f" % Tuning.values.max_fps, Tuning.values.max_fps == 88.0 and Engine.max_fps == 88)
+	menu.set_open(true)
+	await ticks(3)
+	var s: Control = menu._sliders.max_fps
+	s.drag_ended.disconnect(Tuning.save)
+	for row: Array in [["72", 72.0], ["144", 144.0], ["5", 30.0], ["9999", 500.0], ["", 500.0], ["абв", 500.0], ["88", 88.0]]:
+		var click := InputEventMouseButton.new()
+		click.button_index = MOUSE_BUTTON_LEFT
+		click.pressed = true
+		click.position = Vector2(s.size.x - 50, 12)
+		s._gui_input(click)
+		check("поле открылось", s._edit.visible and s._edit.has_focus())
+		s._edit.text = row[0]
+		s._edit.text_submitted.emit(row[0])
+		await ticks(2)
+		check("набрал «%s»: стало %.0f" % [row[0], Tuning.values.max_fps], Tuning.values.max_fps == row[1] and Engine.max_fps == int(row[1]) and not s._edit.visible)
+
+
+func case_enemy_feet() -> void:
+	# Ступня, которая стоит на полу, не должна ехать.
+	place(Vector3(0, 0.05, 28))
+	var g: Node3D = director.spawn_at(Vector3(0, 0.05, 10))
+	g.set_physics_process(false)
+	var body: Node3D = g._body
+	var sk: Skeleton3D = body.skeleton
+	for row: Array in [["шаг", Vector3(0, 0, -1.8)], ["бой вперёд", Vector3(0, 0, -3.8)], ["бег", Vector3(0, 0, -5.5)],
+			["стрейф влево", Vector3(-3.8, 0, 0)], ["стрейф вправо", Vector3(3.8, 0, 0)], ["назад", Vector3(0, 0, 3.8)], ["под огнём вбок", Vector3(1.33, 0, 0)]]:
+		var v: Vector3 = row[1]
+		var slip := 0.0
+		var n := 0
+		var was := {}
+		g.global_position = Vector3(0, 0.05, 10)
+		var floor_y := INF
+		var log := []
+		for i in 360:
+			await ticks(1)
+			g.global_position += v / 120.0
+			body.pose(1.0 / 120.0, v, 0.0, g.global_position + Vector3(0, 1.4, -8), 0.0)
+			if i < 120:
+				continue
+			for s: String in ["ball_l", "ball_r"]:
+				var at: Vector3 = sk.global_transform * sk.get_bone_global_pose(sk.find_bone(s)).origin
+				floor_y = minf(floor_y, at.y)
+				if was.has(s):
+					log.append([maxf(at.y, was[s].y), Vector2(at.x - was[s].x, at.z - was[s].z).length() * 120.0])
+				was[s] = at
+		for e: Array in log:
+			if e[0] < floor_y + 0.02:
+				slip += e[1]
+				n += 1
+		slip /= maxi(n, 1)
+		check("%s: опорная ступня едет %.2f м/с при ходе %.1f (кадров опоры %d)" % [row[0], slip, v.length(), n], slip < 0.12 and n > 20)
+
+
+func case_enemy_damage() -> void:
+	# Враг дерётся: где бы ни были его руки, пуля в грудь снимает 25, в голову 100.
+	place(Vector3(0, 0.05, 26))
+	p.health = 1e9
+	Tuning.values.pistol_spread = 0.0
+	Tuning.values.pistol_recoil = 0.0
+	var g: Node3D = director.spawn_at(Vector3(0, 0.05, 18))
+	g.health = 1000.0
+	g.alert()
+	var took := {"chest": [], "head": []}
+	for i in 12:
+		g.set_physics_process(true)
+		await ticks(70 + i * 7)
+		g.set_physics_process(false)
+		p.weapon.ammo = 15
+		var key := "chest" if i % 2 == 0 else "head"
+		var was: float = g.health
+		await aim_and_fire(g.parts[key].global_position)
+		took[key].append(roundi(was - g.health))
+	check("в грудь: %s" % [took.chest], took.chest.all(func(v: int) -> bool: return v == 25))
+	check("в голову: %s" % [took.head], took.head.all(func(v: int) -> bool: return v == 100))
+
+
+func case_enemy_ragdoll() -> void:
+	# Убитый на бегу падает целым: суставы держат, сквозь пол не проваливается, успокаивается.
+	place(Vector3(0, 0.05, 28))
+	for spot: Vector3 in [Vector3(0, 0.05, 17), Vector3(-19, 2.0, -14.2)]: # ровный пол и лестница
+		for hit: String in ["head", "chest", "shin_r"]:
+			var g: Node3D = director.spawn_at(spot)
+			await ticks(20)
+			g.velocity = Vector3(3, 0, 2)
+			g.hit_part(g.parts[hit], 1000.0, g.parts[hit].global_position, Vector3(0.6, 0, -0.8))
+			var gap := 0.0
+			var fast := 0.0
+			for i in 480:
+				await ticks(1)
+				for pair: Array in g._body.CONES + g._body.HINGES:
+					var a: Transform3D = g.parts[pair[0]].global_transform * g._body._rest_frame(pair[0], Transform3D(Basis(), joint_at(g, pair[0])))
+					var b: Transform3D = g.parts[pair[1]].global_transform * g._body._rest_frame(pair[1], Transform3D(Basis(), joint_at(g, pair[0])))
+					gap = maxf(gap, a.origin.distance_to(b.origin))
+			var top := 0.0
+			var low := INF
+			for part: RigidBody3D in g.parts.values():
+				fast = maxf(fast, part.linear_velocity.length())
+				top = maxf(top, part.global_position.y - spot.y)
+				low = minf(low, part.global_position.y)
+			# На лестнице нога может соскользнуть со ступеньки позже: ждём, но не дольше, чем лежит тело.
+			var calm := 0
+			for i in 400:
+				if fast < 0.3:
+					calm += 1
+				else:
+					calm = 0
+				if calm > 40:
+					break
+				await ticks(1)
+				fast = 0.0
+				for part: RigidBody3D in g.parts.values():
+					fast = maxf(fast, part.linear_velocity.length())
+			if calm <= 40:
+				for k: String in g.parts:
+					print("    ", k, " ", g.parts[k].linear_velocity, " ", g.parts[k].global_position)
+			check("%s: зазор в суставах %.3f м, выше всего %.2f, ниже всего %.2f, скорость %.2f" % [hit, gap, top, low, fast],
+				gap < 0.06 and top < 0.8 and low > 0.0 and calm > 40)
+			g.queue_free()
+
+
+func joint_at(g: Node3D, part_name: String) -> Vector3:
+	return g._body.skeleton.get_bone_global_rest(g._body._rests[part_name][0]).origin
+
+
+func case_enemy_kill() -> void:
+	place(Vector3(0, 0.05, 28))
+	Tuning.values.pistol_spread = 0.0
+	var kinds: Array[String] = []
+	p.weapon.target_hit.connect(func(k: String) -> void: kinds.append(k))
+	var g: Node3D = director.spawn_at(Vector3(0, 0.05, 22))
+	g.set_physics_process(false)
+	await ticks(5)
+	for i in 5:
+		await aim_and_fire(g.parts.chest.global_position)
+	check("в грудь: %s" % [kinds], not g.alive and kinds.size() == 5 and kinds[-1] == "kill")
+	check("убийство засчитано", director.kills == 1)
+	hold("forward")
+	await ticks(120)
+	drop_all()
+	check("тело не мешает пройти: z %.1f" % p.global_position.z, p.global_position.z < 21.0)
+	place(Vector3(0, 0.05, 28))
+	kinds.clear()
+	g = director.spawn_at(Vector3(0, 0.05, 22))
+	g.set_physics_process(false)
+	await ticks(5)
+	await aim_and_fire(g.parts.shin_l.global_position)
+	check("в ногу: здоровье %.0f, ждём 105" % g.health, absf(g.health - 105.0) < 0.1)
+	check("дырок в воздухе нет: %d" % p.weapon.fx.hole_count, p.weapon.fx.hole_count == 0)
+	kinds.clear()
+	for i in 2:
+		await aim_and_fire(g.parts.head.global_position)
+	check("в голову: %s" % [kinds], kinds == (["head", "kill"] as Array[String]))
+	# Режиссёр: сам выпускает и заменяет, лишних убирает.
+	Tuning.values.enemies = 3.0
+	director.manual = false
+	director._delay = 0.0
+	place(Vector3(0, 0.05, 26))
+	p.health = 1e9
+	await ticks(400)
+	check("врагов %d из 3" % director.living().size(), director.living().size() == 3)
+	Tuning.values.enemies = 0.0
+	await ticks(20)
+	check("ноль в меню убирает всех", director.living().is_empty())
+
+
+func case_player_death() -> void:
+	place(Vector3(-13.5, 0.05, 9))
+	p.take_damage(50.0, Vector3.ZERO)
+	check("здоровье %.0f" % p.health, p.health == 50.0)
+	place(Vector3(-13.5, 0.05, 12))
+	await ticks(5)
+	check("аптечка: %.0f" % p.health, p.health == 85.0)
+	p.take_damage(5.0, Vector3.ZERO)
+	await ticks(30)
+	check("второй раз сразу не лечит", p.health == 80.0)
+	p.weapon.ammo = 3
+	p.take_damage(200.0, Vector3.ZERO)
+	check("умер", p.dead and p.health == 0.0)
+	hold("forward")
+	hold("jump")
+	await ticks(60)
+	check("мёртвый не бегает", p.horizontal_speed() < 0.5 and p.is_on_floor())
+	drop_all()
+	await ticks(220)
+	check("ожил на старте", not p.dead and p.health == 100.0 and p.weapon.ammo == 15 and p.global_position.distance_to(Vector3(0, 0, 26)) < 0.2)
+
+
+func case_dm_score() -> void:
+	# Счёт, возвращение ботов, пауза и конец по счёту.
+	var dm: Node = p.get_parent().get_node("Deathmatch")
+	var hud: CanvasLayer = p.get_parent().get_node("MatchHud")
+	var menu: CanvasLayer = p.get_parent().get_node("Menu")
+	Rules.frags = 3
+	dm.left = 600.0
+	await ticks(200)
+	check("бойцов %d, ботов живых %d из 4" % [dm.fighters.size(), director.living().size()], dm.fighters.size() == 5 and director.living().size() == 4)
+	var bots: Array = dm.fighters.slice(1)
+	bots[0].node.parts.chest.take_hit(500.0, Vector3.ZERO, Vector3.FORWARD)
+	check("за бота очко игроку", dm.fighters[0].kills == 1 and bots[0].deaths == 1)
+	bots[1].node.parts.chest.take_hit(500.0, Vector3.ZERO, Vector3.FORWARD, bots[2].node)
+	check("бот за бота", bots[2].kills == 1 and bots[1].deaths == 1 and dm.fighters[0].kills == 1)
+	var deaths: int = dm.fighters[0].deaths
+	p.health = 1.0
+	p.take_damage(10.0, Vector3.ZERO, bots[2].node)
+	check("бот за игрока", bots[2].kills == 2 and dm.fighters[0].deaths == deaths + 1)
+	menu.set_open(true)
+	var left: float = dm.left
+	for i in 60:
+		await get_tree().process_frame
+	check("меню останавливает матч", get_tree().paused and dm.left == left)
+	menu.set_open(false)
+	for f: RefCounted in bots:
+		if is_instance_valid(f.node):
+			f.node._next_burst = 99.0 # чтобы счёт до конца проверки не менялся
+	bots[3].node.parts.head.take_hit(500.0, Vector3.ZERO, Vector3.FORWARD, bots[2].node)
+	await get_tree().process_frame
+	check("конец при счёте 3: поражение", dm.over and get_tree().paused and hud._table.visible and dm.result() == -1 and hud._again.visible)
+	menu._input(_key(KEY_ESCAPE))
+	check("после конца Esc ничего не открывает", not menu._plate.visible)
+
+
+func case_dm_time() -> void:
+	# Без убийств, время вышло: ничья. Убитые возвращаются, игрок выходит не под носом у ботов.
+	var dm: Node = p.get_parent().get_node("Deathmatch")
+	Rules.frags = 50
+	await ticks(200)
+	var f: RefCounted = dm.fighters[1]
+	var old: Node3D = f.node
+	old.parts.chest.take_hit(500.0, Vector3.ZERO, Vector3.FORWARD)
+	await ticks(400)
+	check("убитый вернулся", f.node != old and f.node.alive)
+	var worst := INF
+	var open := INF
+	for i in 40:
+		p.respawn()
+		var from := p.global_position + Vector3.UP * 1.2
+		var q := PhysicsRayQueryParameters3D.create(from, from + Basis(Vector3.UP, p.yaw) * Vector3.FORWARD * 60.0, 1)
+		q.exclude = [p.get_rid()]
+		var hit := p.get_world_3d().direct_space_state.intersect_ray(q)
+		if hit:
+			open = minf(open, from.distance_to(hit.position))
+		for g: Node3D in director.living():
+			worst = minf(worst, g.global_position.distance_to(p.global_position))
+		await ticks(5)
+	check("при появлении видно на %.1f м" % open, open > 10.0)
+	check("ближайший бот при появлении: %.1f м" % worst, worst > 6.0)
+	for one: RefCounted in dm.fighters:
+		one.kills = 2
+	dm.left = 0.05
+	for i in 30:
+		await get_tree().process_frame
+	check("время вышло: ничья", dm.over and dm.result() == 0 and dm.left == 0.0)
+
+
+func case_dm_bots() -> void:
+	# Боты сами находят и убивают друг друга, игрок в стороне и мёртв.
+	var dm: Node = p.get_parent().get_node("Deathmatch")
+	Rules.frags = 50
+	dm.left = 600.0
+	p.dead = true
+	var far := {}
+	for i in 5400:
+		p._dead_time = 0.0
+		await ticks(1)
+		if i % 60 == 0:
+			for f: RefCounted in dm.fighters.slice(1):
+				if is_instance_valid(f.node) and f.node.alive:
+					var cell := Vector2i(int(f.node.global_position.x / 12.0), int(f.node.global_position.z / 12.0))
+					far[cell] = true
+	var kills := 0
+	var idle := 0
+	for f: RefCounted in dm.fighters.slice(1):
+		kills += f.kills
+		idle += int(f.kills + f.deaths == 0)
+	check("за 45 с убийств между ботами %d, не участвовал: %d, обошли участков %d" % [kills, idle, far.size()], kills >= 4 and idle <= 1 and far.size() >= 8)
+
+
+func _key(code: Key) -> InputEventKey:
+	var ev := InputEventKey.new()
+	ev.physical_keycode = code
+	ev.pressed = true
+	return ev
+
+
+func case_walls() -> void:
+	# Предельная скорость во все стены и потолок: никуда не проваливаемся.
+	for i in 16:
+		place(Vector3(0, 0.05, 20))
+		p.yaw = TAU * i / 16.0
+		p.velocity = Basis(Vector3.UP, p.yaw) * Vector3(0, 0, -40) + Vector3.UP * 30.0
+		await ticks(90)
+		var q := p.global_position
+		var inside := absf(q.x) < 24.0 and absf(q.z) < 32.0 and q.y > -3.1 and q.y < 14.0
+		if not inside:
+			check("вылетел из комнаты: %s" % q, false)
+	check("16 ударов в стены на 40 м/с", ok)
+
+
+func place(pos: Vector3) -> void:
+	p.global_position = pos
+	p.velocity = Vector3.ZERO
+	p.reset_physics_interpolation()
+
+
+func hold(action: String) -> void:
+	Input.action_press(action)
+
+
+func drop_all() -> void:
+	for a: String in ["forward", "back", "left", "right", "jump", "crouch", "lean_left", "lean_right"]:
+		Input.action_release(a)
+
+
+func ticks(n: int) -> void:
+	for i in n:
+		await get_tree().physics_frame
+
+
+func check(what: String, good: bool) -> void:
+	print("  %s %s" % ["ok  " if good else "FAIL", what])
+	ok = ok and good

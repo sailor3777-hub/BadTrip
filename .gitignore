@@ -1,0 +1,7 @@
+# движок скачивает get_engine.ps1
+/engine/
+/video/
+.godot/
+# личные настройки, у каждого свои
+/game/tuning.cfg
+/game/match.cfg

@@ -1,0 +1,34 @@
+[gd_scene load_steps=8 format=3]
+
+[ext_resource type="Script" path="res://world/test_room.gd" id="1"]
+[ext_resource type="Script" path="res://player/player.gd" id="2"]
+[ext_resource type="Script" path="res://ui/hud.gd" id="3"]
+[ext_resource type="Script" path="res://ui/tuning_menu.gd" id="4"]
+[ext_resource type="Script" path="res://enemies/director.gd" id="5"]
+[ext_resource type="Script" path="res://core/deathmatch.gd" id="6"]
+[ext_resource type="Script" path="res://ui/match_hud.gd" id="7"]
+
+[node name="Main" type="Node3D"]
+
+[node name="Room" type="Node3D" parent="."]
+script = ExtResource("1")
+
+[node name="Player" type="CharacterBody3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.05, 26)
+script = ExtResource("2")
+
+[node name="Director" type="Node3D" parent="."]
+script = ExtResource("5")
+
+[node name="Hud" type="CanvasLayer" parent="."]
+script = ExtResource("3")
+
+[node name="Deathmatch" type="Node" parent="."]
+script = ExtResource("6")
+
+[node name="MatchHud" type="CanvasLayer" parent="."]
+script = ExtResource("7")
+
+[node name="Menu" type="CanvasLayer" parent="."]
+layer = 2
+script = ExtResource("4")

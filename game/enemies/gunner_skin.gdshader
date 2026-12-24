@@ -1,0 +1,85 @@
+shader_type spatial;
+// Броня стрелка. Узор считается по точке тела в позе покоя, поэтому не плывёт при движении.
+
+uniform int part = 0; // 0 костюм, 1 суставы, 2 пластины, 3 свет на оружии, 4 оружие
+uniform vec3 paint : source_color = vec3(0.60, 0.55, 0.68);
+
+instance uniform vec4 glow_color = vec4(1.0, 0.2, 0.05, 1.0);
+instance uniform float glow = 1.5;
+instance uniform float flash = 0.0;
+instance uniform float dissolve = 0.0;
+
+varying vec3 rest;
+
+void vertex() {
+	rest = part < 3 ? CUSTOM0.xyz : VERTEX;
+}
+
+float hash(vec3 p) {
+	p = fract(p * vec3(443.897, 441.423, 437.195));
+	p += dot(p, p.yzx + 19.19);
+	return fract((p.x + p.y) * p.z);
+}
+
+float noise(vec3 p) {
+	vec3 i = floor(p);
+	vec3 f = fract(p);
+	f = f * f * (3.0 - 2.0 * f);
+	return mix(
+		mix(mix(hash(i), hash(i + vec3(1, 0, 0)), f.x), mix(hash(i + vec3(0, 1, 0)), hash(i + vec3(1, 1, 0)), f.x), f.y),
+		mix(mix(hash(i + vec3(0, 0, 1)), hash(i + vec3(1, 0, 1)), f.x), mix(hash(i + vec3(0, 1, 1)), hash(i + vec3(1, 1, 1)), f.x), f.y), f.z);
+}
+
+void fragment() {
+	float grime = noise(rest * 38.0) * 0.6 + noise(rest * 110.0) * 0.4;
+	vec3 light = vec3(0.0);
+	if (part == 0) {
+		// Плотный костюм: мелкое плетение.
+		vec2 w = vec2(rest.x + rest.y, rest.x - rest.y + rest.z) * 260.0;
+		float weave = 0.5 + 0.25 * (sin(w.x * 3.14159) + sin(w.y * 3.14159)) * clamp(1.0 - fwidth(w.x), 0.0, 1.0);
+		ALBEDO = vec3(0.045, 0.042, 0.06) * (0.7 + 0.6 * weave) * (0.75 + 0.5 * grime);
+		ROUGHNESS = 0.78;
+		SPECULAR = 0.35;
+	} else if (part == 1) {
+		// Гофра на суставах, в канавках тлеет свет.
+		float along = abs(rest.x) > 0.2 && rest.y > 1.2 ? rest.x : rest.y;
+		float r = sin(along * 520.0);
+		ALBEDO = vec3(0.02, 0.018, 0.026) * (1.3 + r * 0.5);
+		ROUGHNESS = 0.55;
+		light = glow_color.rgb * glow * 0.10 * smoothstep(0.2, -0.9, r);
+	} else if (part == 3) {
+		ALBEDO = vec3(0.01);
+		light = glow_color.rgb * glow;
+	} else if (part == 4) {
+		ALBEDO = vec3(0.075, 0.07, 0.09) * (0.7 + 0.6 * grime);
+		METALLIC = 0.6;
+		ROUGHNESS = 0.38;
+	} else if (UV2.x > 0.5) {
+		ALBEDO = vec3(0.01);
+		ROUGHNESS = 0.2;
+		float core = 1.0 - 0.45 * smoothstep(0.55, 1.0, max(abs(UV.x - 0.5), abs(UV.y - 0.5)) * 2.0);
+		light = glow_color.rgb * glow * core * (1.0 - UV2.y * 0.8);
+	} else {
+		// Крашеный металл: сколы краски по краям, потёртости.
+		float edge = min(min(UV.x, 1.0 - UV.x), min(UV.y, 1.0 - UV.y));
+		float chip = smoothstep(0.075, 0.0, edge + (grime - 0.5) * 0.09) * (1.0 - UV2.y);
+		float seam = smoothstep(0.012, 0.0, abs(edge - 0.13)) * (1.0 - UV2.y);
+		vec3 coat = paint * (0.72 + 0.5 * grime);
+		ALBEDO = mix(coat, vec3(0.16, 0.14, 0.18), chip * 0.8) * (1.0 - seam * 0.7);
+		METALLIC = mix(0.35, 0.85, chip);
+		ROUGHNESS = mix(0.42 + 0.2 * grime, 0.3, chip);
+	}
+	// Контур, чтобы фигура читалась на тёмном фоне.
+	float rim = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.0);
+	light += vec3(0.32, 0.16, 0.62) * rim * 0.55 * (1.0 - dissolve);
+	light = mix(light, vec3(1.0, 0.75, 0.65), flash * 0.35);
+	if (dissolve > 0.0) {
+		float n = noise(rest * 26.0) * 0.7 + noise(rest * 70.0) * 0.3;
+		float left = n - dissolve * 1.05;
+		if (left < 0.0) {
+			discard;
+		}
+		light += vec3(1.0, 0.15, 0.7) * smoothstep(0.09, 0.0, left) * 6.0;
+	}
+	EMISSION = light;
+}
