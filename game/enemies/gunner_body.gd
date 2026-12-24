@@ -189,7 +189,7 @@ func _steer_legs(delta: float, velocity: Vector3, speed: float, yaw: float) -> f
 		if absf(twist) > 0.85:
 			_stepping = true
 		if _stepping:
-			_feet = rotate_toward(_feet, yaw, delta * maxf(5.0, absf(twist) * 9.0))
+			_feet = rotate_toward(_feet, yaw, delta * clampf(absf(twist) * 9.0, 5.0, 9.0))
 			twist = wrapf(_feet - yaw, -PI, PI)
 			phase += delta * 1.7
 			_stepping = absf(twist) > 0.04

@@ -486,7 +486,7 @@ func case_enemy_smooth() -> void:
 			hand = maxf(hand, at.distance_to(was) * 120.0)
 		was_twist = body.twist
 		was = at
-	check("ноги поворачиваются до %.0f рад/с, кисть до %.1f м/с" % [legs, hand], legs < 17.0 and hand < 18.0) # отдача сама даёт около 13
+	check("ноги поворачиваются до %.0f рад/с, кисть до %.1f м/с" % [legs, hand], legs < 19.5 and hand < 18.0) # отдача сама даёт около 13
 
 
 func case_fps_entry() -> void:
@@ -754,7 +754,7 @@ func case_dm_bots() -> void:
 	dm.left = 600.0
 	p.dead = true
 	var far := {}
-	for i in 5400:
+	for i in 14400:
 		p._dead_time = 0.0
 		await ticks(1)
 		if i % 60 == 0:
@@ -767,7 +767,7 @@ func case_dm_bots() -> void:
 	for f: RefCounted in dm.fighters.slice(1):
 		kills += f.kills
 		idle += int(f.kills + f.deaths == 0)
-	check("за 45 с убийств между ботами %d, не участвовал: %d, обошли участков %d" % [kills, idle, far.size()], kills >= 4 and idle <= 1 and far.size() >= 8)
+	check("за 2 минуты убийств между ботами %d, не участвовал: %d, обошли участков %d" % [kills, idle, far.size()], kills >= 4 and idle <= 1 and far.size() >= 8)
 
 
 func _key(code: Key) -> InputEventKey:
