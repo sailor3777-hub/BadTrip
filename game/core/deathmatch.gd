@@ -7,11 +7,13 @@ signal finished
 
 const Rules = preload("res://core/rules.gd")
 const Director = preload("res://enemies/director.gd")
+const Body = preload("res://enemies/gunner_body.gd")
 const RESPAWN := 3.0
+# имя, цвет, внешность
 const NAMES := [
-	["РУБИН", Color(1.0, 0.08, 0.06)], ["ИЗУМРУД", Color(0.1, 1.0, 0.25)], ["АМЕТИСТ", Color(0.6, 0.15, 1.0)],
-	["ЯНТАРЬ", Color(1.0, 0.6, 0.0)], ["САПФИР", Color(0.1, 0.3, 1.0)], ["КОРАЛЛ", Color(1.0, 0.25, 0.6)],
-	["ЛАЙМ", Color(0.7, 1.0, 0.0)], ["ОПАЛ", Color(0.85, 0.9, 1.0)],
+	["РУБИН", Color(1.0, 0.08, 0.06), Body.Kind.GUNNER], ["ОПТИМУС", Color(0.1, 1.0, 0.25), Body.Kind.OPTIMUS], ["АМЕТИСТ", Color(0.6, 0.15, 1.0), Body.Kind.GUNNER],
+	["ОПТИМУС 2", Color(1.0, 0.6, 0.0), Body.Kind.OPTIMUS], ["САПФИР", Color(0.1, 0.3, 1.0), Body.Kind.GUNNER], ["ОПТИМУС 3", Color(1.0, 0.25, 0.6), Body.Kind.OPTIMUS],
+	["ЛАЙМ", Color(0.7, 1.0, 0.0), Body.Kind.GUNNER], ["ОПТИМУС 4", Color(0.85, 0.9, 1.0), Body.Kind.OPTIMUS],
 ]
 const MORE_SPAWNS: Array[Vector3] = [Vector3(0, 0.05, 26), Vector3(-8, 0.05, 29), Vector3(0, 0.05, -1), Vector3(-10, 0.05, 1)]
 
@@ -19,22 +21,27 @@ const MORE_SPAWNS: Array[Vector3] = [Vector3(0, 0.05, 26), Vector3(-8, 0.05, 29)
 class Fighter extends RefCounted:
 	var name := ""
 	var color := Color.WHITE
+	var kind := 0 # внешность бота, Body.Kind
 	var kills := 0
 	var deaths := 0
 	var node: Node3D
 	var wait := 0.0
+	# Сетевая игра
+	var id := 0
+	var human := false
+	var life := 0
 
 
 var fighters: Array[Fighter] = [] # нулевой: игрок
 var left := 0.0 # секунд до конца
 var over := false
 
-@onready var _player: CharacterBody3D = get_node("../Player")
+@onready var _player: CharacterBody3D = get_node_or_null("../Player")
 @onready var _director: Director = get_node("../Director")
 
 
 func _ready() -> void:
-	if not Rules.deathmatch:
+	if not Rules.deathmatch or Rules.online: # в сетевой игре счёт ведёт сервер, см. net/client.gd
 		set_physics_process(false)
 		return
 	left = Rules.minutes * 60.0
@@ -49,6 +56,7 @@ func _ready() -> void:
 		var f := Fighter.new()
 		f.name = NAMES[i][0]
 		f.color = NAMES[i][1]
+		f.kind = NAMES[i][2]
 		f.wait = 0.3 + 0.2 * i
 		fighters.append(f)
 	_player.spawn_picker = pick_spot
@@ -87,7 +95,7 @@ func result() -> int:
 
 
 func _bring(f: Fighter) -> void:
-	var g := _director.spawn_at(pick_spot())
+	var g := _director.spawn_at(pick_spot(), f.kind)
 	g.paint(f.color)
 	f.node = g
 	g.died.connect(func() -> void:
@@ -127,8 +135,9 @@ func pick_spot() -> Vector3:
 				continue
 			near = minf(near, s.distance_to(f.node.global_position))
 			var q := PhysicsRayQueryParameters3D.create(f.node.head_point(), s + Vector3.UP * 1.2, 1)
-			q.exclude = [_player.get_rid()]
-			seen = seen or _player.get_world_3d().direct_space_state.intersect_ray(q).is_empty()
+			if _player:
+				q.exclude = [_player.get_rid()]
+			seen = seen or _director.get_world_3d().direct_space_state.intersect_ray(q).is_empty()
 		var score := near - (18.0 if seen else 0.0) - (100.0 if near < 4.0 else 0.0) + randf() * 14.0
 		if score > best_score:
 			best_score = score

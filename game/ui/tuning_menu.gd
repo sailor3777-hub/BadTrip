@@ -42,6 +42,8 @@ func _ready() -> void:
 	grid.add_theme_constant_override("v_separation", 10)
 	box.add_child(grid)
 	for key: String in Tuning.PARAMS:
+		if Rules.online and not key in Tuning.PERSONAL:
+			continue # движение и отдачу задаёт сервер
 		if key == "enemies" and Rules.deathmatch:
 			continue # в матче число противников выбрано в главном меню
 		var s := Carbon.LedSlider.new(Tuning.PARAMS[key], Tuning.values[key])
@@ -83,7 +85,7 @@ func _ready() -> void:
 
 func set_open(open: bool) -> void:
 	_plate.visible = open
-	if Rules.deathmatch:
+	if Rules.deathmatch and not Rules.online: # сетевой матч никого не ждёт
 		get_tree().paused = open
 	get_node("../Player").mouse_look = not open
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if open else Input.MOUSE_MODE_CAPTURED

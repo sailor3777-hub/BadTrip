@@ -4,21 +4,26 @@ extends CharacterBody3D
 ## В deathmatch (ffa) рыскает по карте и дерётся с любым, кого увидит.
 
 signal died
+signal shot(from: Vector3, dir: Vector3) ## вылетел заряд
+signal struck(part: String, dir: Vector3) ## в него попали
 
 enum State { IDLE, HUNT, FIGHT }
 
 const Body = preload("res://enemies/gunner_body.gd")
+const Sound = preload("res://core/sound.gd")
+const Steps = preload("res://core/steps.gd")
+const Room = preload("res://world/test_room.gd")
 const Synth = preload("res://core/synth.gd")
 const Step = preload("res://core/step.gd")
 const Bolt = preload("res://enemies/bolt.gd")
 
 const BODY_LAYER := 8 # тело толкается с игроком, но пули его не видят
 
-const HEALTH := 120.0
-const RUN_SPEED := 5.5
-const FIGHT_SPEED := 3.8
-const WALK_SPEED := 1.8
-const ROAM_SPEED := 4.6 # в deathmatch не гуляет, а рыщет
+# По Body.Kind. roam: в deathmatch не гуляет, а рыщет. Оптимус крепче и точнее, зато медленнее и стреляет реже.
+const SPECS := [
+	{health = 120.0, run = 5.5, fight = 3.8, walk = 1.8, roam = 4.6, burst = 3, spread = 1.2, voice = 1.0},
+	{health = 160.0, run = 4.7, fight = 3.0, walk = 1.5, roam = 4.0, burst = 2, spread = 0.7, voice = 0.8},
+]
 const GRAVITY := 25.0
 const EYE := 1.7
 const SIGHT := 45.0
@@ -27,25 +32,31 @@ const HEARING := 32.0
 const FFA_HEARING := 22.0
 const REACTION := 0.35
 const WINDUP := 0.45
-const BURST := 3
 const BURST_GAP := 0.14
-const SPREAD := 1.2
 const CORPSE_TIME := 9.0 # последние полторы секунды тело тает
 
-var player: CharacterBody3D
+var player: CharacterBody3D # на сервере его нет: там люди стоят в одном ряду с ботами
 var target: Node3D # с кем дерётся: игрок, а в deathmatch любой
 var ffa := false
 var killer: Node3D
+var fatal := [] # [часть, точка, направление] смертельного попадания
 var dead: bool:
 	get: return not alive
 var state := State.IDLE
-var health := HEALTH
+var health: float = SPECS[0].health
+var kind := Body.Kind.GUNNER: # задать до появления на карте
+	set(v):
+		kind = v
+		_spec = SPECS[v]
+		_body.kind = v
+		health = _spec.health
 var alive := true
 var sees := false
 var parts := {}
 
 var _agent: NavigationAgent3D
 var _body := Body.new()
+var _spec: Dictionary = SPECS[0]
 var _yaw := 0.0
 var _aim := Vector3.ZERO
 var _last_seen := Vector3.ZERO
@@ -87,10 +98,12 @@ func _ready() -> void:
 	add_child(_body)
 	_body.setup(self, _yaw)
 	parts = _body.parts
-	_build_voice()
+	_voice = make_voice(self)
+	add_steps(self, _body)
 	_goal = global_position
 	target = player
-	player.weapon.fired.connect(func() -> void: hear(player))
+	if player:
+		player.weapon.fired.connect(func() -> void: hear(player))
 
 
 func _physics_process(delta: float) -> void:
@@ -100,6 +113,10 @@ func _physics_process(delta: float) -> void:
 		if _dead_t > CORPSE_TIME:
 			queue_free()
 		return
+	if not is_instance_valid(target): # вышел из игры
+		target = player
+		state = State.IDLE
+		_calm()
 	_sense_t -= delta
 	if _sense_t <= 0.0:
 		_sense_t += 0.1
@@ -133,6 +150,8 @@ func _sense(step: float) -> void:
 	if ffa and _wind <= 0.0 and _burst == 0:
 		_choose_target()
 	sees = _can_see()
+	if target == null:
+		return
 	if sees:
 		_seen_for += step
 		_lost_for = 0.0
@@ -160,7 +179,7 @@ func _choose_target() -> void:
 	var best: Node3D = null
 	var best_dist := INF
 	for who: Node3D in get_tree().get_nodes_in_group("enemies") + [player]:
-		if who == self or who.dead:
+		if who == null or who == self or who.dead:
 			continue
 		var dist := global_position.distance_to(who.global_position) * (0.65 if who == target else 1.0)
 		if dist < best_dist and _can_see(who):
@@ -178,7 +197,7 @@ func head_point() -> Vector3:
 func _can_see(who: Node3D = null) -> bool:
 	if who == null:
 		who = target
-	if who.dead:
+	if who == null or who.dead:
 		return false
 	var eye := global_position + Vector3.UP * EYE
 	# Сначала грудь, потом голова: из-за угла может торчать только она.
@@ -191,7 +210,8 @@ func _can_see(who: Node3D = null) -> bool:
 			if rad_to_deg(facing.angle_to(Vector3(to.x, 0, to.z))) > SIGHT_CONE:
 				continue
 		var q := PhysicsRayQueryParameters3D.create(eye, point, 1)
-		q.exclude = [player.get_rid()]
+		if player:
+			q.exclude = [player.get_rid()]
 		if get_world_3d().direct_space_state.intersect_ray(q).is_empty():
 			if who == target:
 				_aim = point
@@ -228,7 +248,7 @@ func _roam(delta: float) -> Vector3:
 	if _wait <= 0.0:
 		_wait = 15.0
 		_goal = NavigationServer3D.map_get_random_point(get_world_3d().navigation_map, 1, true)
-	var v := _walk_to(_goal, ROAM_SPEED)
+	var v := _walk_to(_goal, _spec.roam)
 	if v == Vector3.ZERO:
 		_wait = minf(_wait, 0.4) # дошёл, осмотрелся, дальше
 		_yaw += 2.2 * delta
@@ -247,7 +267,7 @@ func _idle(delta: float) -> Vector3:
 			if point.distance_to(global_position) < 14.0:
 				_goal = point
 				break
-	var v := _walk_to(_goal, WALK_SPEED)
+	var v := _walk_to(_goal, _spec.walk)
 	if v != Vector3.ZERO:
 		_turn_to(v, 4.0 * delta)
 	return v
@@ -255,7 +275,7 @@ func _idle(delta: float) -> Vector3:
 
 func _hunt() -> Vector3:
 	# Первые секунды догадывается, куда ты свернул, потом идёт к последнему месту.
-	var v := _walk_to(target.global_position if _lost_for < 4.0 else _last_seen, RUN_SPEED)
+	var v := _walk_to(target.global_position if _lost_for < 4.0 else _last_seen, _spec.run)
 	if v != Vector3.ZERO:
 		_turn_to(v, 9.0 * get_physics_process_delta_time())
 	else:
@@ -275,18 +295,18 @@ func _fight(delta: float) -> Vector3:
 		_strafe = -_strafe if randf() < 0.7 else _strafe
 	var toward := to / maxf(dist, 0.01)
 	var side := toward.cross(Vector3.UP) * _strafe
-	var wish := side * FIGHT_SPEED
+	var wish: Vector3 = side * _spec.fight
 	if dist < 6.0:
-		wish = (side - toward).normalized() * FIGHT_SPEED
+		wish = (side - toward).normalized() * _spec.fight
 
 	# С открытым меню не стреляем: человек крутит ползунки.
-	if player.mouse_look:
+	if player == null or player.mouse_look:
 		_update_gun(delta)
 	if _wind > 0.0 or _burst > 0:
 		wish *= 0.35
 	if dist > 15.0:
 		# Далеко: сближается по дороге, а не кружит.
-		var path := _walk_to(target.global_position, RUN_SPEED * 0.8)
+		var path := _walk_to(target.global_position, _spec.run * 0.8)
 		if path != Vector3.ZERO:
 			return path * (0.35 if _wind > 0.0 or _burst > 0 else 1.0)
 	return _keep_on_ground(wish)
@@ -304,7 +324,7 @@ func _update_gun(delta: float) -> void:
 	elif _wind > 0.0:
 		_wind -= delta
 		if _wind <= 0.0:
-			_burst = BURST
+			_burst = _spec.burst
 			_burst_t = 0.0
 	elif sees:
 		_next_burst -= delta
@@ -330,7 +350,7 @@ func _shoot() -> void:
 	var lead: Vector3 = target.velocity * flight * 0.5
 	lead.y = 0.0
 	var dir := (_aim + lead - from).normalized()
-	var off := Vector2.from_angle(randf() * TAU) * sqrt(randf()) * tan(deg_to_rad(SPREAD))
+	var off := Vector2.from_angle(randf() * TAU) * sqrt(randf()) * tan(deg_to_rad(_spec.spread))
 	var b := Basis.looking_at(dir, Vector3.UP)
 	dir = (b * Vector3(off.x, off.y, -1)).normalized()
 	var bolt := Bolt.new()
@@ -340,6 +360,7 @@ func _shoot() -> void:
 	get_parent().add_child(bolt)
 	bolt.launch(from, dir)
 	_body.kick()
+	shot.emit(from, dir)
 	if ffa:
 		get_tree().call_group("enemies", "hear", self)
 	_say("shoot", randf_range(0.93, 1.07))
@@ -382,16 +403,18 @@ func hit_part(part: RigidBody3D, damage: float, pos: Vector3, dir: Vector3, by: 
 	health -= damage * part.damage_scale
 	_body.flinch(part.name, dir)
 	_stagger = 0.12
+	struck.emit(String(part.name), dir)
 	if by == null:
 		by = player
 	if health <= 0.0:
 		killer = by
+		fatal = [String(part.name), pos, dir]
 		_die(part, pos, dir)
 		return "kill"
-	if ffa and by != target and not by.dead and (state != State.FIGHT or randf() < 0.5):
+	if ffa and by and by != target and not by.dead and (state != State.FIGHT or randf() < 0.5):
 		target = by # обернуться на того, кто стреляет
 		sees = _can_see()
-	if not target.dead:
+	if is_instance_valid(target) and not target.dead:
 		alert()
 	if part.name == "head":
 		_calm() # выстрел в голову сбивает прицел
@@ -416,11 +439,26 @@ func paint(color: Color) -> void:
 
 
 func _pose(delta: float) -> void:
-	var charge := 1.0 - _wind / WINDUP if _wind > 0.0 else (1.0 if _burst > 0 else 0.0)
-	_body.pose(delta, velocity, _yaw, _aim if state == State.FIGHT else Vector3.INF, charge)
+	_body.pose(delta, velocity, _yaw, _aim if state == State.FIGHT else Vector3.INF, charge())
 
 
-func _build_voice() -> void:
+## Насколько разгорелась пушка перед очередью, 0..1.
+func charge() -> float:
+	return 1.0 - _wind / WINDUP if _wind > 0.0 else (1.0 if _burst > 0 else 0.0)
+
+
+## Серверу слушать некому, ему шаги не нужны.
+static func add_steps(owner_body: Node3D, body: Node3D) -> void:
+	if Room.bare:
+		return
+	var steps := Steps.new()
+	steps.name = "Steps"
+	steps.body = body
+	owner_body.add_child(steps)
+
+
+static func make_voice(owner_body: Node3D) -> Dictionary:
+	var voice := {}
 	if _streams.is_empty():
 		_streams = {
 			"alert": Synth.sweep(140.0, 420.0, 0.32, 0.35, 4.0, 0.8),
@@ -434,10 +472,10 @@ func _build_voice() -> void:
 		a.unit_size = 9.0
 		a.max_polyphony = 3
 		a.position.y = 1.4
-		add_child(a)
-		_voice[key] = a
+		owner_body.add_child(a)
+		voice[key] = a
+	return voice
 
 
 func _say(key: String, pitch := 1.0) -> void:
-	_voice[key].pitch_scale = pitch
-	_voice[key].play()
+	Sound.play(_voice[key], pitch * _spec.voice)

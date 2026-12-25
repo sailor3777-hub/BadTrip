@@ -232,6 +232,12 @@ func plate(bone: String, over: Array, base: Vector3, along: Vector3, front: Vect
 				row.append(maxf(sum / 6.0, grid[j][i] - 0.004))
 			next.append(row)
 		grid = next
+	_sheet(bone, base, along, from, to, grid, outs, thick, kind, nx, ny)
+
+
+## Лист с кромкой и скосом по готовым радиусам grid[строка][столбец] и направлениям outs.
+func _sheet(bone: String, base: Vector3, along: Vector3, from: float, to: float, grid: Array, outs: Array,
+		thick: float, kind: float, nx: int, ny: int) -> void:
 	# Кромка утоплена в тело, дальше скос и верх.
 	var gx := [0]
 	gx.append_array(range(nx + 1))

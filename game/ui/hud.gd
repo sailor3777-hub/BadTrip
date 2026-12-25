@@ -320,6 +320,8 @@ class Rack extends "res://ui/carbon.gd".Plate:
 				draw_rect(Rect2(scr.position.x + 4, y + 3, scr.size.x - 8, row - 6), Color("123124"))
 				draw_rect(Rect2(scr.position.x + 4, y + 3, 4, row - 6), Carbon.LED)
 			var c: Color = Carbon.SCREEN_TEXT if on else Carbon.SCREEN_DIM
+			if gun.allowed >> i & 1 == 0:
+				c = Color(Carbon.SCREEN_DIM, 0.25) # сервер не разрешил
 			draw_string(f, Vector2(scr.position.x + 18, y + row * 0.5 + 7), "%d  %s" % [i + 1, Arsenal.LIST[i].name], HORIZONTAL_ALIGNMENT_LEFT, -1, 20, c)
 
 

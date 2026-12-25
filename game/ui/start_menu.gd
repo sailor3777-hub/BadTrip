@@ -10,7 +10,16 @@ const WIDTH := 480.0
 var _cam := Camera3D.new()
 var _body := Body.new()
 var _t := 0.0
+const Link = preload("res://net/link.gd")
+const WAIT := 8.0 # секунд ждём ответа сервера
+
 var _home: Control
+var _net: Control
+var _nick: Carbon.Field
+var _address: Carbon.Field
+var _status: Label
+var _link: Link
+var _waited := 0.0
 var _setup: Control
 var _loading: Control
 var _buttons := {}
@@ -21,6 +30,7 @@ func _ready() -> void:
 	get_tree().paused = false
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	Rules.load_saved()
+	Rules.load_net()
 	add_child(Room.new())
 	_cam.fov = 60.0
 	add_child(_cam)
@@ -44,8 +54,11 @@ func _ready() -> void:
 	ui.add_child(title)
 
 	_home = _plate(ui)
-	_button(_home, "DEATHMATCH", func() -> void: _open(true))
+	_home.get_child(0).add_child(_label("ОДИНОЧНАЯ ИГРА", 20))
+	_button(_home, "DEATHMATCH", func() -> void: _open(_setup))
 	_button(_home, "ТРЕНИРОВКА", func() -> void: _start(false))
+	_home.get_child(0).add_child(_label("СЕТЕВАЯ ИГРА", 20))
+	_button(_home, "ПОДКЛЮЧИТЬСЯ К СЕРВЕРУ", func() -> void: _open(_net))
 	_button(_home, "ВЫХОД", func() -> void: get_tree().quit())
 	_setup = _plate(ui)
 	_setup.get_child(0).add_child(_label("DEATHMATCH", 24))
@@ -55,10 +68,27 @@ func _ready() -> void:
 		_sliders[key] = s
 		_setup.get_child(0).add_child(s)
 	_button(_setup, "В БОЙ", func() -> void: _start(true))
-	_button(_setup, "НАЗАД", func() -> void: _open(false))
-	for plate: Control in [_home, _setup]:
+	_button(_setup, "НАЗАД", func() -> void: _open(_home))
+	_net = _plate(ui)
+	var rows := _net.get_child(0)
+	rows.add_child(_label("СЕТЕВАЯ ИГРА", 24))
+	_nick = Carbon.Field.new("Имя", Rules.nick, 14)
+	_address = Carbon.Field.new("Адрес сервера", Rules.address, 200)
+	rows.add_child(_nick)
+	rows.add_child(_address)
+	_address.edit.text_submitted.connect(func(_t: String) -> void: _connect())
+	_status = _label("", 18)
+	_status.custom_minimum_size.y = 26
+	rows.add_child(_status)
+	_button(_net, "В СЕТЬ", _connect)
+	_button(_net, "К МЕНЮ", func() -> void: _open(_home))
+	for plate: Control in [_home, _setup, _net]:
 		plate.size.y = plate.get_child(0).get_combined_minimum_size().y + 64
-	_open(false)
+	_open(_home)
+	if Rules.notice != "":
+		_open(_net)
+		_say(Rules.notice, true)
+		Rules.notice = ""
 
 	var black := ColorRect.new()
 	black.color = Color("06120d")
@@ -76,6 +106,7 @@ func _ready() -> void:
 
 func _process(delta: float) -> void:
 	_t += delta
+	_wait_server(delta)
 	_cam.position = Vector3(sin(_t * 0.13) * 0.7, 1.55 + sin(_t * 0.21) * 0.08, 25.6)
 	_cam.look_at(Vector3(0.9, 1.25, 20.0))
 
@@ -95,18 +126,84 @@ func _input(event: InputEvent) -> void:
 		KEY_F11:
 			Tuning.toggle_fullscreen()
 		KEY_ESCAPE:
-			_open(false)
+			_open(_home)
 
 
-func _open(setup: bool) -> void:
-	_home.visible = not setup
-	_setup.visible = setup
+func _open(what: Control) -> void:
+	for plate: Control in [_home, _setup, _net]:
+		plate.visible = plate == what
+	_hang_up()
+	_say("", false)
+
+
+# --- Подключение ---
+
+func _say(text: String, bad: bool) -> void:
+	_status.text = text
+	_status.add_theme_color_override("font_color", Carbon.LED_RED if bad else Carbon.LED)
+
+
+func _hang_up() -> void:
+	if _link:
+		_link.close()
+		_link = null
+
+
+func _connect() -> void:
+	_hang_up()
+	Rules.nick = _nick.edit.text.strip_edges()
+	Rules.address = _address.edit.text.strip_edges()
+	Rules.save_net()
+	_say("ПОДКЛЮЧАЮСЬ…", false)
+	_link = Link.new()
+	_link.joined.connect(func(_who: Array) -> void: _link.to_server(Link.HELLO, [Link.VERSION, Rules.nick]))
+	_link.message.connect(_on_answer)
+	_waited = 0.0
+	if _link.join(Rules.address) != OK:
+		_hang_up()
+		_say("НЕВЕРНЫЙ АДРЕС", true)
+
+
+func _wait_server(delta: float) -> void:
+	if _link == null:
+		return
+	_link.poll()
+	_waited += delta
+	if _link and (_waited > WAIT or (_link.closed() and _waited > 0.1)):
+		_hang_up()
+		_say("СЕРВЕР НЕ ОТВЕЧАЕТ", true)
+
+
+func _on_answer(_who: Array, op: int, data: PackedByteArray) -> void:
+	if _link == null or Rules.online:
+		return
+	if op == Link.REFUSE:
+		var why := Link.unpack(data, [TYPE_STRING])
+		_hang_up.call_deferred()
+		_say.call_deferred(why[0] if why else "СЕРВЕР ОТКАЗАЛ", true)
+	elif op == Link.WELCOME:
+		var w := Link.unpack(data, [TYPE_INT, TYPE_INT, TYPE_INT, TYPE_DICTIONARY, TYPE_ARRAY, TYPE_BOOL, TYPE_FLOAT])
+		if w.is_empty():
+			return
+		Rules.welcome = {id = w[0], frags = w[1], weapons = w[2], tuning = w[3], kits = w[4], over = w[5], pause = w[6]}
+		var held := _link
+		_link = null # дальше связь ведёт net/client.gd, пока копим сообщения
+		held.message.disconnect(_on_answer)
+		held.hold = true
+		Rules.online = held
+		_load(true)
 
 
 func _start(deathmatch: bool) -> void:
-	Rules.deathmatch = deathmatch
+	_hang_up()
+	Rules.online = null
 	if deathmatch:
 		Rules.save()
+	_load(deathmatch)
+
+
+func _load(deathmatch: bool) -> void:
+	Rules.deathmatch = deathmatch
 	_loading.visible = true
 	# Два кадра, чтобы надпись успела появиться до тяжёлой загрузки.
 	await get_tree().process_frame

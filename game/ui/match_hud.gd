@@ -10,6 +10,7 @@ var _feed: Feed
 var _table: Table
 var _again: Carbon.LedButton
 var _exit: Carbon.LedButton
+var _ping: Label
 
 @onready var _match: Deathmatch = get_node("../Deathmatch")
 
@@ -31,11 +32,50 @@ func _ready() -> void:
 	_table.visible = false
 	_again = _button("ЕЩЁ РАЗ", 32.0, func() -> void: _leave(Rules.GAME))
 	_exit = _button("ГЛАВНОЕ МЕНЮ", 337.0, func() -> void: _leave(Rules.START_MENU))
+	if Rules.online:
+		_ping = _make_ping()
 	_match.scored.connect(_on_scored)
 	_match.finished.connect(_on_finished)
 
 
+## Сетевая игра: состав или счёт сменились.
+func refresh() -> void:
+	if _table == null:
+		return
+	_table.offset_bottom = _table.offset_top + 128.0 + 34.0 * _match.fighters.size()
+	_table.queue_redraw()
+	_clock.queue_redraw()
+
+
+## Сетевая игра: начался новый матч.
+func resume() -> void:
+	_table.heading = "DEATHMATCH"
+	_table.heading_color = Carbon.ENGRAVE
+	_table.note = ""
+	_table.visible = false
+	refresh()
+
+
+func _make_ping() -> Label:
+	var l := Label.new()
+	l.position = Vector2(32, 24)
+	l.add_theme_font_override("font", Carbon.digit_font())
+	l.add_theme_font_size_override("font_size", 18)
+	l.add_theme_color_override("font_color", Carbon.SCREEN_TEXT)
+	l.add_theme_color_override("font_outline_color", Color.BLACK)
+	l.add_theme_constant_override("outline_size", 6)
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(l)
+	get_node("../Online").ping_changed.connect(func(ms: int) -> void: l.text = "ПИНГ %d МС" % ms)
+	return l
+
+
 func _process(_delta: float) -> void:
+	if _match.over and Rules.online:
+		var note := "НОВЫЙ МАТЧ ЧЕРЕЗ %d" % ceili(get_node("../Online").pause_left)
+		if note != _table.note:
+			_table.note = note
+			_table.queue_redraw()
 	if not _match.over:
 		_table.visible = Input.is_physical_key_pressed(KEY_TAB) and not get_tree().paused
 
@@ -49,12 +89,16 @@ func _on_scored(killer: Deathmatch.Fighter, victim: Deathmatch.Fighter) -> void:
 
 
 func _on_finished() -> void:
-	get_tree().paused = true
-	get_node("../Menu").lock()
+	if not Rules.online:
+		get_tree().paused = true
+		get_node("../Menu").lock()
 	_table.heading = ["ПОРАЖЕНИЕ", "НИЧЬЯ", "ПОБЕДА"][_match.result() + 1]
 	_table.heading_color = [Carbon.LED_RED, Carbon.WARN, Carbon.LED][_match.result() + 1]
-	_table.offset_bottom += 66
 	_table.visible = true
+	if Rules.online: # сервер сам начнёт следующий матч
+		refresh()
+		return
+	_table.offset_bottom += 66
 	_again.visible = true
 	_exit.visible = true
 	_table.queue_redraw()
@@ -168,6 +212,7 @@ class Feed extends Control:
 class Table extends "res://ui/carbon.gd".Plate:
 	var rules: Node
 	var heading := "DEATHMATCH"
+	var note := ""
 	var heading_color := Carbon.ENGRAVE
 
 	func _draw() -> void:
@@ -177,6 +222,8 @@ class Table extends "res://ui/carbon.gd".Plate:
 		else:
 			var w := Carbon.label_font().get_string_size(heading, HORIZONTAL_ALIGNMENT_LEFT, -1, 36).x
 			Carbon.glow_text(self, Vector2((size.x - w) * 0.5, 48), heading, 36, heading_color, 1.5)
+		if note != "":
+			draw_string(Carbon.label_font(), Vector2(0, size.y + 34), note, HORIZONTAL_ALIGNMENT_CENTER, size.x, 24, Carbon.LED)
 		var list: Array = rules.table()
 		var scr := Rect2(32, 64, size.x - 64, 34.0 * list.size() + 38)
 		Carbon.screen(self, scr)

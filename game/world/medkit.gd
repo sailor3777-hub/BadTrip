@@ -1,15 +1,20 @@
 extends Node3D
 ## Аптечка. Появляется снова через некоторое время.
 
+signal toggled(on: bool)
+
 const HEAL := 35.0
 const RETURN_TIME := 15.0
 
+var remote := false # в сетевой игре аптечками распоряжается сервер
+var ready_now := true
 var _away := 0.0
 var _spin := Node3D.new()
 var _light := OmniLight3D.new()
 
 
 func _ready() -> void:
+	add_to_group("medkits")
 	physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	var case := StandardMaterial3D.new()
 	case.albedo_color = Color(0.75, 0.78, 0.8)
@@ -37,17 +42,23 @@ func _process(delta: float) -> void:
 
 
 func _physics_process(delta: float) -> void:
+	if remote:
+		return
 	if _away > 0.0:
 		_away -= delta
-		_show(_away <= 0.0)
+		if _away <= 0.0:
+			show_kit(true)
 		return
-	var player: CharacterBody3D = get_tree().get_first_node_in_group("player")
-	if player and global_position.distance_to(player.global_position) < 1.1 and player.heal(HEAL):
-		_away = RETURN_TIME
-		_show(false)
+	for player: CharacterBody3D in get_tree().get_nodes_in_group("player"):
+		if global_position.distance_to(player.global_position) < 1.1 and player.heal(HEAL):
+			_away = RETURN_TIME
+			show_kit(false)
+			return
 
 
-func _show(on: bool) -> void:
+func show_kit(on: bool) -> void:
+	ready_now = on
+	toggled.emit(on)
 	_spin.visible = on
 	_light.visible = on
 

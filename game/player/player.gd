@@ -7,6 +7,7 @@ signal respawned
 signal killed(by: Node3D) ## в матче: кто убил
 
 const Step = preload("res://core/step.gd")
+const Steps = preload("res://core/steps.gd")
 const Gun = preload("res://weapons/gun.gd")
 const EYE_HEIGHT := 1.6
 const CROUCH_EYE := 1.0
@@ -32,6 +33,7 @@ var camera: Camera3D
 var weapon: Gun
 var recoil := Vector2.ZERO # подброс прицела от стрельбы: вверх и вбок, сам возвращается
 
+var online := false # смертью, здоровьем и возвращением распоряжается сервер
 var spawn_picker := Callable() # в матче: откуда выходить после смерти
 
 var _spawn: Transform3D
@@ -77,6 +79,10 @@ func _ready() -> void:
 	weapon = Gun.new()
 	weapon.player = self
 	camera.add_child(weapon)
+	var steps := Steps.new()
+	steps.name = "Steps"
+	steps.mine = true
+	add_child(steps)
 
 
 func horizontal_speed() -> float:
@@ -155,7 +161,7 @@ func _physics_process(delta: float) -> void:
 
 	if dead:
 		_dead_time += delta
-		if _dead_time >= DEATH_TIME:
+		if _dead_time >= DEATH_TIME and not online:
 			respawn()
 	var input := Vector2.ZERO if dead else Input.get_vector("left", "right", "forward", "back")
 	var wish := Basis(Vector3.UP, yaw) * Vector3(input.x, 0.0, input.y)
@@ -203,7 +209,7 @@ func _physics_process(delta: float) -> void:
 	move_and_slide()
 	_update_head(delta)
 	peak_speed = maxf(peak_speed, horizontal_speed())
-	if global_position.y < -30.0:
+	if global_position.y < -30.0 and not online:
 		respawn()
 
 
@@ -251,6 +257,17 @@ func take_damage(amount: float, from: Vector3, by: Node3D = null) -> void:
 		dead = true
 		_dead_time = 0.0
 		killed.emit(by)
+
+
+## Удар, посчитанный сервером.
+func hurt_by_server(left: float, amount: float, from: Vector3) -> void:
+	if dead:
+		return
+	health = left
+	hurt.emit(amount, from)
+	if health <= 0.0:
+		dead = true
+		_dead_time = 0.0
 
 
 func heal(amount: float) -> bool:

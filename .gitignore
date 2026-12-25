@@ -5,3 +5,7 @@
 # личные настройки, у каждого свои
 /game/tuning.cfg
 /game/match.cfg
+/game/net.cfg
+/game/server.cfg
+# готовый архив для второго компьютера
+/BadTrip.zip

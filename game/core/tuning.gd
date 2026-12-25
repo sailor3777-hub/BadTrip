@@ -26,10 +26,13 @@ const PARAMS := {
 	"enemies": ["Врагов", 1.0, 0.0, 6.0, 1.0, ""],
 	"max_fps": ["Предел FPS", 88.0, 30.0, 500.0, 1.0, ""],
 }
+# Личное: в сетевой игре остаётся своим, остальное задаёт сервер.
+const PERSONAL := ["sensitivity", "fov", "volume", "enemies", "max_fps"]
 const AUTO_HOP_DEFAULT := true
 const VSYNC_DEFAULT := false # включение добавляет заметную задержку мыши
 
 var values := {}
+var _own := {} # свои значения на время сетевой игры, в файл идут они
 var auto_hop := AUTO_HOP_DEFAULT
 var vsync := VSYNC_DEFAULT
 
@@ -63,10 +66,27 @@ func toggle_fullscreen() -> void:
 
 func reset() -> void:
 	for key: String in PARAMS:
-		values[key] = PARAMS[key][1]
+		if not _own.has(key):
+			values[key] = PARAMS[key][1]
 	auto_hop = AUTO_HOP_DEFAULT
 	vsync = VSYNC_DEFAULT
 	changed.emit()
+
+
+## Настройки движения с сервера. Свои возвращает release().
+func impose(from_server: Dictionary) -> void:
+	release()
+	for key: String in PARAMS:
+		var v: Variant = from_server.get(key)
+		if not key in PERSONAL and (v is float or v is int):
+			_own[key] = values[key]
+			values[key] = clampf(v, PARAMS[key][2], PARAMS[key][3])
+	changed.emit()
+
+
+func release() -> void:
+	values.merge(_own, true)
+	_own.clear()
 
 
 func set_value(key: String, v: float) -> void:
@@ -77,7 +97,7 @@ func set_value(key: String, v: float) -> void:
 func save() -> void:
 	var cfg := ConfigFile.new()
 	for key: String in PARAMS:
-		cfg.set_value("controls", key, values[key])
+		cfg.set_value("controls", key, _own.get(key, values[key]))
 	cfg.set_value("controls", "auto_hop", auto_hop)
 	cfg.set_value("controls", "vsync", vsync)
 	var err := cfg.save(_path())

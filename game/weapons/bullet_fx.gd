@@ -1,15 +1,21 @@
 extends Node3D
 ## Следы пуль, искры, трассеры и гильзы. Всё из запасов по кругу: память не растёт.
 
+const Sound = preload("res://core/sound.gd")
 const Synth = preload("res://core/synth.gd")
 const HOLE_SHADER := preload("res://weapons/bullet_hole.gdshader")
 const MAX_HOLES := 80
 const MAX_SPARKS := 8
 const MAX_SHELLS := 24
 const TRACER_SPEED := 220.0
+const MAX_KNOCKS := 10
+const EAR := 3.0 # м: ближе этого пуля слышна в полёте
+const RICOCHET := 0.16 # доля попаданий в железо, после которых пуля визжит
 
 var hole_count := 0
 var last_hit := Vector3.ZERO
+var last_knock := "" # чем прозвучало последнее попадание
+var whizzes := 0
 
 var _holes: Array[MeshInstance3D] = []
 var _sparks: Array[GPUParticles3D] = []
@@ -19,6 +25,10 @@ var _shell_i := 0
 var _hole_mat: ShaderMaterial
 var _tracer_mat: StandardMaterial3D
 var _tink: AudioStreamWAV
+var _knocks: Array[AudioStreamPlayer3D] = []
+var _knock_i := 0
+
+static var _bank := {}
 
 
 func _init() -> void:
@@ -29,11 +39,72 @@ func _init() -> void:
 	for i in MAX_SPARKS:
 		_sparks.append(_make_sparks())
 		add_child(_sparks[i])
+	for i in MAX_KNOCKS:
+		var a := AudioStreamPlayer3D.new()
+		a.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
+		_knocks.append(a)
+		add_child(a)
+
+
+static func bank() -> Dictionary:
+	if _bank.is_empty():
+		_bank = Synth.impacts()
+	return _bank
 
 
 func impact(pos: Vector3, normal: Vector3) -> void:
 	_add_hole(pos, normal)
 	sparks(pos, normal)
+	var surface := _surface(pos, normal)
+	_knock(surface, pos + normal * 0.1, -7.0 if surface in ["grate", "container"] else -3.0)
+	if surface != "crate" and randf() < RICOCHET:
+		_knock("ricochet", pos + normal * 0.6, -9.0)
+
+
+## Пуля попала в бойца.
+func body_hit(pos: Vector3, normal: Vector3) -> void:
+	sparks(pos, normal)
+	_knock("body", pos + normal * 0.1, -3.0)
+
+
+## Заряд бота разбился.
+func burst(pos: Vector3, normal: Vector3) -> void:
+	sparks(pos, normal)
+	_knock("plasma", pos + normal * 0.1, -6.0)
+
+
+## Чужая пуля прошла от from до to: если рядом с ухом, слышен свист.
+func pass_by(from: Vector3, to: Vector3) -> void:
+	var cam := get_viewport().get_camera_3d()
+	if cam == null:
+		return
+	var ear := cam.global_position
+	var near := Geometry3D.get_closest_point_to_segment(ear, from, to)
+	var gap := near.distance_to(ear)
+	# Конец отрезка: пуля не пролетела мимо, а вылетела или воткнулась.
+	if gap > EAR or near.distance_to(from) < 1.0 or near.distance_to(to) < 0.5:
+		return
+	whizzes += 1
+	_knock("whizz", near, lerpf(-7.0, -16.0, gap / EAR))
+
+
+func _knock(kind: String, pos: Vector3, db: float) -> void:
+	last_knock = kind
+	var a := _knocks[_knock_i]
+	_knock_i = (_knock_i + 1) % MAX_KNOCKS
+	a.global_position = pos
+	a.stream = bank()[kind].pick_random()
+	a.unit_size = 6.0
+	a.volume_db = db
+	a.max_distance = 60.0
+	a.max_db = -8.0 if kind == "whizz" else 3.0 # у самого уха свист не должен бить громче выстрела
+	Sound.play(a, randf_range(0.92, 1.08))
+
+
+func _surface(pos: Vector3, normal: Vector3) -> String:
+	var q := PhysicsRayQueryParameters3D.create(pos + normal * 0.05, pos - normal * 0.05, 1)
+	var hit := get_world_3d().direct_space_state.intersect_ray(q)
+	return hit.collider.get_meta("surface", "deck") if hit else "deck"
 
 
 func sparks(pos: Vector3, normal: Vector3) -> void:
@@ -151,8 +222,7 @@ func _make_shell() -> RigidBody3D:
 		var rang: int = body.get_meta("rang", 0)
 		if rang < 2:
 			body.set_meta("rang", rang + 1)
-			snd.pitch_scale = randf_range(0.9, 1.15)
-			snd.play())
+			Sound.play(snd, randf_range(0.9, 1.15)))
 	return body
 
 

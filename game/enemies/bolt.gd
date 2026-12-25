@@ -1,6 +1,8 @@
 extends Node3D
 ## Летящий заряд врага. Достаточно медленный, чтобы увернуться.
 
+const Sound = preload("res://core/sound.gd")
+const Fx = preload("res://weapons/bullet_fx.gd")
 const SPEED := 22.0
 const LIFE := 4.0
 const HEAD_RADIUS := 0.2
@@ -9,6 +11,8 @@ const BOT_DAMAGE := 30.0 # врагу от врага, куда бы ни поп
 var player: CharacterBody3D
 var shooter: Node3D
 var ffa := false # в deathmatch заряд ранит и других врагов
+var ghost := false # у сетевого игрока заряд только виден, урон считает сервер
+var fx: Node3D # искры; на сервере их нет
 var damage := 10.0
 var velocity := Vector3.ZERO
 
@@ -42,7 +46,20 @@ func _ready() -> void:
 
 
 func launch(from: Vector3, dir: Vector3) -> void:
-	if ffa:
+	if player:
+		fx = player.weapon.fx
+		var hiss := AudioStreamPlayer3D.new()
+		hiss.stream = Fx.bank().flight[0]
+		hiss.unit_size = 2.5
+		hiss.max_distance = 18.0
+		hiss.volume_db = -3.0
+		hiss.max_db = -1.0
+		hiss.attenuation_filter_db = -5.0
+		hiss.bus = Sound.SPACE
+		hiss.doppler_tracking = AudioStreamPlayer3D.DOPPLER_TRACKING_PHYSICS_STEP
+		hiss.autoplay = true
+		add_child(hiss)
+	if ffa and is_instance_valid(shooter):
 		for part: RigidBody3D in shooter.parts.values():
 			_own.append(part.get_rid())
 	velocity = dir * SPEED
@@ -64,7 +81,7 @@ func _physics_process(delta: float) -> void:
 	var hit := get_world_3d().direct_space_state.intersect_ray(q)
 	var stop: Vector3 = hit.position if hit else to
 	# Голова при наклоне торчит из-за укрытия отдельно от тела, поэтому проверяется сама.
-	if Geometry3D.segment_intersects_sphere(from, stop, player.head_point(), HEAD_RADIUS).size() > 0:
+	if player and Geometry3D.segment_intersects_sphere(from, stop, player.head_point(), HEAD_RADIUS).size() > 0:
 		_strike(player, stop)
 	elif hit:
 		_strike(hit.collider, stop, hit.normal)
@@ -74,10 +91,14 @@ func _physics_process(delta: float) -> void:
 
 func _strike(target: Object, pos: Vector3, normal := Vector3.UP) -> void:
 	var by := shooter if is_instance_valid(shooter) else null
-	if target == player:
+	if ghost:
+		if target != player and fx:
+			fx.burst(pos, normal if normal != Vector3.ZERO else Vector3.UP)
+	elif player and target == player:
 		player.take_damage(damage, pos - velocity, by)
 	else:
-		player.weapon.fx.sparks(pos, normal if normal != Vector3.ZERO else Vector3.UP)
+		if fx:
+			fx.burst(pos, normal if normal != Vector3.ZERO else Vector3.UP)
 		if target.has_method("take_hit"):
 			target.take_hit(BOT_DAMAGE / target.damage_scale, pos, velocity.normalized(), by)
 	queue_free()

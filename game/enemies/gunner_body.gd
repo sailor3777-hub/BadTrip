@@ -3,13 +3,15 @@ extends Node3D
 ## Мозги живут в gunner.gd, сюда приходят только скорость, поворот и точка прицеливания.
 
 const Kit = preload("res://weapons/mesh_kit.gd")
-const MODEL := preload("res://enemies/model/gunner.scn")
+enum Kind { GUNNER, OPTIMUS }
+const MODELS := [preload("res://enemies/model/gunner.scn"), preload("res://enemies/model/optimus.scn")]
 const SKIN := preload("res://enemies/gunner_skin.gdshader")
 
 const HIT_LAYER := 4 # эти части видят только пули
 const DEBRIS_LAYER := 2
 const WALK_CYCLE := 1.333 # метров за два шага в анимации шага
 const JOG_CYCLE := 5.37 # то же в анимации бега
+const SQUAT := 0.58 # на сколько ниже голова в приседе
 const FLESH := Color(1.0, 0.16, 0.05)
 const CHARGED := Color(1.0, 0.75, 0.35)
 
@@ -54,7 +56,10 @@ const HINGES := [
 const TURNED := ["pelvis", "spine_01", "spine_02", "spine_03", "Head", "upperarm_l", "upperarm_r", "lowerarm_l", "lowerarm_r",
 	"thigh_l", "thigh_r", "calf_l", "calf_r", "foot_l", "foot_r"]
 
+var kind := Kind.GUNNER # чья внешность, задать до setup
 var color := FLESH # цвет огней, пока не стреляет
+var crouch := 0.0 # 0 стоит, 1 сидит: только у живых игроков
+var lean := 0.0 # вынос головы вбок, м
 var parts := {}
 var skeleton: Skeleton3D
 var gun := Node3D.new()
@@ -87,25 +92,27 @@ var _dead := false
 var _joints: Array[RID] = []
 var _gun_body: RigidBody3D
 
-static var _mats: Array[ShaderMaterial] = []
+static var _mats := {} # внешность -> материалы костюма, суставов, пластин
 static var _gun_parts := []
 
 
 func setup(owner_body: Node3D, yaw: float) -> void:
 	_owner = owner_body
 	_feet = yaw
-	var scene := MODEL.instantiate()
+	var scene: Node3D = MODELS[kind].instantiate()
 	add_child(scene)
 	skeleton = scene.get_node("Skeleton3D")
 	_mesh = skeleton.get_node("Body")
-	if _mats.is_empty():
+	if not _mats.has(kind):
+		_mats[kind] = []
 		for i in 3:
 			var m := ShaderMaterial.new()
 			m.shader = SKIN
 			m.set_shader_parameter("part", i)
-			_mats.append(m)
+			m.set_shader_parameter("optimus", kind == Kind.OPTIMUS)
+			_mats[kind].append(m)
 	for i in 3:
-		_mesh.set_surface_override_material(i, _mats[i])
+		_mesh.set_surface_override_material(i, _mats[kind][i])
 	for i in skeleton.get_bone_count():
 		_bones[skeleton.get_bone_name(i)] = i
 	var grip: Dictionary = scene.get_meta("grip")
@@ -145,7 +152,13 @@ func pose(delta: float, velocity: Vector3, yaw: float, aim: Vector3, charge: flo
 		_turn("thigh_" + s, Quaternion(Vector3.UP, twist * 0.5))
 		_turn("foot_" + s, Quaternion(Vector3.UP, -twist * 0.25 * _moving))
 	_plant_feet(delta, speed > 0.3 or _moving == 0.0)
+	position.y = -SQUAT * crouch
+	if crouch > 0.0:
+		for s: String in ["l", "r"]:
+			_reach_foot(s, Vector3.UP * SQUAT * crouch)
 	_turn("spine_01", Quaternion(Vector3.UP, -twist * 0.25))
+	if lean != 0.0:
+		_turn("spine_01", Quaternion(Vector3.BACK, asin(clampf(lean / 0.75, -0.9, 0.9))))
 	_lean_into(delta, velocity)
 	_turn("spine_02", Quaternion(Vector3.UP, -twist * 0.25))
 	if aim.is_finite():
@@ -164,6 +177,11 @@ func pose(delta: float, velocity: Vector3, yaw: float, aim: Vector3, charge: flo
 	_flash = maxf(_flash - delta * 7.0, 0.0)
 	_mesh.set_instance_shader_parameter("flash", _flash)
 	_show_glow(color.lerp(CHARGED, charge), 1.1 + 1.1 * _raise + charge * 5.0)
+
+
+## Пятится: шаги в анимации идут задом наперёд.
+func backward() -> bool:
+	return _backward
 
 
 ## Поворачивает ноги по ходу и двигает шаг ровно на пройденный путь.

@@ -902,6 +902,25 @@ func case_player_death() -> void:
 	check("ожил на старте", not p.dead and p.health == 100.0 and p.weapon.ammo == 15 and p.global_position.distance_to(Vector3(0, 0, 26)) < 0.2)
 
 
+func case_optimus() -> void:
+	# Другая внешность и характеристики, но бой, попадания и падение общие со стрелком.
+	place(Vector3(0, 0.05, 27))
+	var gunner: Node3D = director.spawn_at(Vector3(-20, 0.05, -4))
+	var g: Node3D = director.spawn_at(Vector3(0, 0.05, 14), 1)
+	g._yaw = PI
+	var shots := [0]
+	g.shot.connect(func(_from: Vector3, _dir: Vector3) -> void: shots[0] += 1)
+	check("модели разные", g._body._mesh.mesh != gunner._body._mesh.mesh)
+	check("здоровье %.0f и %.0f" % [g.health, gunner.health], g.health == 160.0 and gunner.health == 120.0)
+	p.health = 1e9
+	await ticks(600)
+	check("стрелял %d раз, ранил на %.0f" % [shots[0], 1e9 - p.health], shots[0] >= 2 and p.health < 1e9)
+	check("в голову", g.parts.head.take_hit(5.0, g.parts.head.global_position, Vector3.FORWARD) == "head")
+	check("убит", g.parts.chest.take_hit(500.0, g.parts.chest.global_position, Vector3.FORWARD) == "kill" and g.dead)
+	await ticks(240)
+	check("упал: таз на высоте %.2f" % g.parts.pelvis.global_position.y, g.parts.pelvis.global_position.y < 0.5)
+
+
 func case_dm_score() -> void:
 	# Счёт, возвращение ботов, пауза и конец по счёту.
 	var dm: Node = p.get_parent().get_node("Deathmatch")
@@ -911,6 +930,7 @@ func case_dm_score() -> void:
 	dm.left = 600.0
 	await ticks(200)
 	check("бойцов %d, ботов живых %d из 4" % [dm.fighters.size(), director.living().size()], dm.fighters.size() == 5 and director.living().size() == 4)
+	check("оптимусов 2 из 4", director.living().filter(func(g: Node3D) -> bool: return g.kind == 1).size() == 2)
 	var bots: Array = dm.fighters.slice(1)
 	bots[0].node.parts.chest.take_hit(500.0, Vector3.ZERO, Vector3.FORWARD)
 	check("за бота очко игроку", dm.fighters[0].kills == 1 and bots[0].deaths == 1)
@@ -1011,6 +1031,123 @@ func case_walls() -> void:
 		if not inside:
 			check("вылетел из комнаты: %s" % q, false)
 	check("16 ударов в стены на 40 м/с", ok)
+
+
+## Кто, где и как громко ступает.
+func case_steps() -> void:
+	var log := []
+	p.get_node("Steps").made.connect(func(kind: String, surface: String, db: float) -> void: log.append([kind, surface, db]))
+	var count := func(kind: String) -> int: return log.filter(func(r: Array) -> bool: return r[0] == kind).size()
+	place(Vector3(0, 0.05, 28))
+	await ticks(30)
+	log.clear()
+	await ticks(60)
+	check("стоит: звуков %d" % log.size(), log.is_empty())
+	hold("forward")
+	await ticks(240)
+	var run_db: float = log[-1][2] if log else 0.0
+	check("2 с бега: шагов %d, пол %s" % [count.call("step"), log[-1][1] if log else ""], count.call("step") in range(7, 10) and log[-1][1] == "deck")
+	drop_all()
+	place(Vector3(0, 0.05, 28))
+	hold("crouch")
+	hold("forward")
+	await ticks(60)
+	log.clear()
+	await ticks(180)
+	check("крадётся: шагов %d, тише на %.0f дБ" % [count.call("step"), run_db - log[-1][2] if log else 0.0], log.size() > 1 and run_db - log[-1][2] > 12.0)
+	drop_all()
+	await ticks(60)
+	log.clear()
+	hold("jump")
+	await ticks(5)
+	drop_all()
+	await ticks(120)
+	check("прыжок: отрывов %d, приземлений %d" % [count.call("jump"), count.call("land")], count.call("jump") == 1 and count.call("land") == 1)
+	for row: Array in [[Vector3(19, 4.6, -24), "container"], [Vector3(0, -2.4, -6), "grate"], [Vector3(11.5, 2.4, 19), "crate"]]:
+		place(row[0])
+		log.clear()
+		await ticks(90)
+		check("упал на %s: %s" % [row[1], log], log.size() == 1 and log[0][0] == "land" and log[0][1] == row[1])
+	# Бот: звук на каждое касание ступни, а не по таймеру.
+	place(Vector3(0, 0.05, 28))
+	var g: Node3D = director.spawn_at(Vector3(0, 0.05, 10))
+	var far := []
+	g.get_node("Steps").made.connect(func(kind: String, _s: String, _db: float) -> void: far.append([kind, g._body.phase]))
+	p.health = 1e9
+	var way := 0.0
+	var was := g.global_position
+	for i in 600:
+		await ticks(1)
+		way += Vector2(g.global_position.x - was.x, g.global_position.z - was.z).length()
+		was = g.global_position
+	check("бот прошёл %.0f м, шагов %d" % [way, far.size()], way > 5.0 and far.size() > way / 3.0 and far.size() < way / 0.55 + 4.0)
+
+
+## Стена глушит звук, открытое место и низкое укрытие нет.
+func case_sound_walls() -> void:
+	const Sound = preload("res://core/sound.gd")
+	var a := AudioStreamPlayer3D.new()
+	add_child(a)
+	place(Vector3(0, 0.05, -10 + 6.5))
+	for row: Array in [[Vector3(0, 0.1, 5), false, "открыто"], [Vector3(0, 0.1, -28), true, "за контейнером"], [Vector3(-13.5, 0.1, 17.5), true, "в лазе"]]:
+		a.global_position = row[0]
+		await ticks(3)
+		check("%s: глухо %s" % [row[2], Sound.blocked(a)], Sound.blocked(a) == row[1])
+
+
+## Пуля звучит тем, во что попала, а свистит только мимо уха.
+func case_bullet_sounds() -> void:
+	var fx: Node3D = p.weapon.fx
+	for row: Array in [[Vector3(0, 1, 32), Vector3.FORWARD, "deck"], [Vector3(19.5, 1, 5), Vector3.FORWARD, "container"], [Vector3(11.5, 1, 21), Vector3.BACK, "crate"], [Vector3(-3, -3, -8.5), Vector3.UP, "grate"]]:
+		seed(3) # без случайного рикошета
+		fx.impact(row[0], row[1])
+		check("попал в %s: %s" % [row[2], fx.last_knock], fx.last_knock == row[2])
+	place(Vector3(0, 0.05, 20))
+	await ticks(5)
+	fx.pass_by(Vector3(1, 1.6, 0), Vector3(1, 1.6, 31))
+	check("мимо уха: свист", fx.whizzes == 1)
+	fx.pass_by(Vector3(8, 1.6, 0), Vector3(8, 1.6, 31))
+	fx.pass_by(Vector3(0, 1.6, 0), Vector3(0, 1.6, 10))
+	check("далеко или не долетела: тихо", fx.whizzes == 1)
+	var g: Node3D = director.spawn_at(Vector3(0, 0.05, 14))
+	await ticks(5)
+	p.yaw = 0.0
+	var to: Vector3 = g.parts.chest.global_position - p.camera.global_position
+	p.pitch = atan2(to.y, Vector2(to.x, to.z).length())
+	await ticks(3)
+	p.weapon.pull_trigger()
+	await ticks(3)
+	check("попал в бойца: " + fx.last_knock, fx.last_knock == "body")
+
+
+## Накопленное за загрузку карты разбирается раньше свежего: иначе старый список игроков затрёт новый.
+func case_net_order() -> void:
+	const Link = preload("res://net/link.gd")
+	var a := Link.new()
+	var b := Link.new()
+	check("порт открыт", a.host(9894) == OK and b.join("127.0.0.1:9894") == OK)
+	var who := []
+	var got := []
+	a.joined.connect(func(w: Array) -> void: who.append(w))
+	b.message.connect(func(_w: Array, _op: int, data: PackedByteArray) -> void: got.append(bytes_to_var(data)))
+	var pump := func(times: int, both: bool) -> void:
+		for i in times:
+			a.poll()
+			if both:
+				b.poll()
+			OS.delay_msec(2)
+	pump.call(200, true)
+	check("связь есть", who.size() == 1 and b.connected())
+	b.hold = true
+	a.send(who[0], Link.ROSTER, 1)
+	pump.call(50, true) # меню успело забрать первое
+	a.send(who[0], Link.ROSTER, 2)
+	pump.call(50, false) # карта грузится, второе ждёт в сокете
+	b.hold = false
+	b.poll()
+	check("порядок после загрузки %s" % [got], got == [1, 2])
+	a.close()
+	b.close()
 
 
 func place(pos: Vector3) -> void:

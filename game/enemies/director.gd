@@ -2,6 +2,7 @@ extends Node3D
 ## Следит, чтобы врагов было столько, сколько задано в меню, и выпускает новых подальше от игрока.
 
 const Gunner = preload("res://enemies/gunner.gd")
+const Body = preload("res://enemies/gunner_body.gd")
 const RESPAWN_DELAY := 4.0
 const SPAWNS: Array[Vector3] = [
 	Vector3(0, 0.05, -29.5), Vector3(-20, 3.05, -24), Vector3(19, 4.05, -26),
@@ -13,12 +14,14 @@ var ffa := false # deathmatch: враги воюют и друг с другом
 var kills := 0
 
 var _delay := 1.0
+var _count := 0
 
-@onready var _player: CharacterBody3D = get_node("../Player")
+@onready var _player: CharacterBody3D = get_node_or_null("../Player")
 
 
 func _ready() -> void:
-	_player.respawned.connect(_reset)
+	if _player:
+		_player.respawned.connect(_reset)
 
 
 func _process(delta: float) -> void:
@@ -32,15 +35,17 @@ func _process(delta: float) -> void:
 		_delay -= delta
 		if _delay <= 0.0:
 			_delay = 0.6 if alive.size() + 1 < want else RESPAWN_DELAY
-			spawn_at(_pick_spot(alive))
+			_count += 1
+			spawn_at(_pick_spot(alive), Body.Kind.OPTIMUS if _count % 2 == 0 else Body.Kind.GUNNER)
 
 
 func living() -> Array:
 	return get_children().filter(func(n: Node) -> bool: return n is Gunner and n.alive and not n.is_queued_for_deletion())
 
 
-func spawn_at(pos: Vector3) -> Gunner:
+func spawn_at(pos: Vector3, kind := Body.Kind.GUNNER) -> Gunner:
 	var g := Gunner.new()
+	g.kind = kind
 	g.player = _player
 	g.ffa = ffa
 	g.position = pos

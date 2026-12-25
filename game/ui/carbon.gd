@@ -141,8 +141,12 @@ class LedButton extends BaseButton:
 
 	func _flash() -> void:
 		_flash_until = Time.get_ticks_msec() + Carbon.FLASH_MS
+		_cool()
+
+	func _cool() -> void:
 		queue_redraw()
-		get_tree().create_timer(Carbon.FLASH_MS / 1000.0 + 0.02).timeout.connect(queue_redraw)
+		if Time.get_ticks_msec() < _flash_until: # после долгого кадра таймер может сработать раньше срока
+			get_tree().create_timer(Carbon.FLASH_MS / 1000.0 + 0.02).timeout.connect(_cool)
 
 	func _draw() -> void:
 		var down := get_draw_mode() in [DRAW_PRESSED, DRAW_HOVER_PRESSED] and is_pressed() and not toggle_mode
@@ -171,6 +175,41 @@ class LedButton extends BaseButton:
 			else:
 				draw_circle(c, 5.0, Color("26383a"), true, -1.0, true)
 		Carbon.glow_text(self, Vector2(x, r.position.y + r.size.y * 0.5 + 6.5), text, fs, color, power)
+
+
+## Строка для ввода на тёмном дисплее, с подписью сверху.
+class Field extends Control:
+	const Carbon = preload("res://ui/carbon.gd")
+	var caption: String
+	var edit := LineEdit.new()
+
+	func _init(title: String, text: String, limit: int) -> void:
+		caption = title
+		custom_minimum_size = Vector2(0, 66)
+		edit.text = text
+		edit.max_length = limit
+		edit.context_menu_enabled = false
+		edit.set_anchors_preset(Control.PRESET_FULL_RECT)
+		edit.offset_top = 28
+		edit.offset_left = 10
+		edit.offset_right = -10
+		for part: String in ["normal", "focus"]:
+			edit.add_theme_stylebox_override(part, StyleBoxEmpty.new())
+		edit.add_theme_font_override("font", Carbon.digit_font())
+		edit.add_theme_font_size_override("font_size", 20)
+		edit.add_theme_color_override("font_color", Carbon.SCREEN_TEXT)
+		edit.add_theme_color_override("caret_color", Carbon.LED)
+		edit.focus_entered.connect(queue_redraw)
+		edit.focus_exited.connect(queue_redraw)
+		edit.text_submitted.connect(func(_t: String) -> void: edit.release_focus())
+		add_child(edit)
+
+	func _draw() -> void:
+		draw_string(Carbon.label_font(), Vector2(2, 20), caption, HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color("b4bac0"))
+		var box := Rect2(0, 28, size.x, size.y - 28)
+		Carbon.screen(self, box)
+		if edit.has_focus():
+			Carbon.glow_box(self, box, Carbon.LED, 1.0, 2)
 
 
 ## Ползунок: гравированная подпись, дисплей со значением, светящаяся дорожка.

@@ -4,6 +4,8 @@ shader_type spatial;
 uniform int part = 0; // 0 костюм, 1 суставы, 2 пластины, 3 свет на оружии, 4 оружие
 uniform vec3 paint : source_color = vec3(0.60, 0.55, 0.68);
 
+uniform bool optimus = false; // белые панели, чёрный глянец, тёмный металл
+
 instance uniform vec4 glow_color = vec4(1.0, 0.2, 0.05, 1.0);
 instance uniform float glow = 1.5;
 instance uniform float flash = 0.0;
@@ -33,7 +35,25 @@ float noise(vec3 p) {
 void fragment() {
 	float grime = noise(rest * 38.0) * 0.6 + noise(rest * 110.0) * 0.4;
 	vec3 light = vec3(0.0);
-	if (part == 0) {
+	if (optimus && part == 2 && (UV2.x < 0.5 || UV2.x > 1.5)) {
+		if (UV2.x < 0.5) { // литой белый корпус, стык темнеет к краю
+			ALBEDO = mix(vec3(0.74, 0.75, 0.77), vec3(0.05), UV2.y) * (0.97 + 0.03 * grime);
+			ROUGHNESS = 0.3;
+			CLEARCOAT = 0.6;
+			CLEARCOAT_ROUGHNESS = 0.12;
+		} else if (UV2.x < 2.5) { // лицо: чёрное стекло
+			ALBEDO = vec3(0.006, 0.006, 0.008);
+			ROUGHNESS = 0.06;
+			SPECULAR = 0.7;
+		} else { // приводы
+			ALBEDO = vec3(0.10, 0.10, 0.115) * (0.85 + 0.3 * grime);
+			METALLIC = 0.8;
+			ROUGHNESS = 0.36;
+		}
+	} else if (optimus && part < 2) {
+		ALBEDO = vec3(0.022, 0.022, 0.026) * (0.85 + 0.3 * grime);
+		ROUGHNESS = 0.6;
+	} else if (part == 0) {
 		// Плотный костюм: мелкое плетение.
 		vec2 w = vec2(rest.x + rest.y, rest.x - rest.y + rest.z) * 260.0;
 		float weave = 0.5 + 0.25 * (sin(w.x * 3.14159) + sin(w.y * 3.14159)) * clamp(1.0 - fwidth(w.x), 0.0, 1.0);
@@ -71,7 +91,7 @@ void fragment() {
 	}
 	// Контур, чтобы фигура читалась на тёмном фоне.
 	float rim = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.0);
-	light += vec3(0.32, 0.16, 0.62) * rim * 0.55 * (1.0 - dissolve);
+	light += vec3(0.32, 0.16, 0.62) * rim * (optimus ? 0.2 : 0.55) * (1.0 - dissolve);
 	light = mix(light, vec3(1.0, 0.75, 0.65), flash * 0.35);
 	if (dissolve > 0.0) {
 		float n = noise(rest * 26.0) * 0.7 + noise(rest * 70.0) * 0.3;

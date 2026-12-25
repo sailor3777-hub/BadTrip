@@ -1,5 +1,5 @@
 extends Node
-## Снимки врага крупным планом: стойка, прицел, бег, стрейф, попадание, падение.
+## Снимки врага крупным планом: стойка, прицел, бег, стрейф, попадание, падение. После папки можно добавить optimus.
 
 var main: Node
 var p: CharacterBody3D
@@ -22,7 +22,7 @@ func _ready() -> void:
 	add_child(cam)
 	cam.fov = 40.0
 	cam.make_current()
-	g = main.get_node("Director").spawn_at(Vector3(0, 0.05, 17))
+	g = main.get_node("Director").spawn_at(Vector3(0, 0.05, 17), 1 if "optimus" in OS.get_cmdline_user_args() else 0)
 	g._yaw = PI
 	g._wait = 999.0
 	g.set_physics_process(false)

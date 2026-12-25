@@ -6,6 +6,10 @@ signal target_hit(kind: String) ## "hit", "head" или "kill"
 
 signal fired
 
+signal shot(from: Vector3, dir: Vector3) ## куда ушла пуля: для сервера
+
+signal reloaded(index: int)
+
 signal switched(index: int)
 
 signal scoped(on: bool)
@@ -15,6 +19,7 @@ const Arsenal = preload("res://weapons/arsenal.gd")
 const Hands = preload("res://weapons/hands.gd")
 const Grip = preload("res://weapons/grip.gd")
 const Fx = preload("res://weapons/bullet_fx.gd")
+const Sound = preload("res://core/sound.gd")
 const Synth = preload("res://core/synth.gd")
 
 const CLICK_BUFFER := 0.12 # щелчок чуть раньше срока не теряется
@@ -31,6 +36,7 @@ var spec: Dictionary = Arsenal.LIST[0]
 var mag_size: int = spec.mag
 var ammo := mag_size
 var trigger_held := false
+var allowed := 0xFF # какие стволы разрешены: бит на ствол
 var zoom := 1.0 # во сколько раз приближает прицел сейчас
 var in_scope := false
 var reloading := false
@@ -100,7 +106,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		cycle_scope()
 	elif event is InputEventMouseButton and event.pressed and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
 		var step := 1 if event.button_index == MOUSE_BUTTON_WHEEL_DOWN else -1
-		select(posmod(_want + step, _models.size()))
+		var next := posmod(_want + step, _models.size())
+		while allowed >> next & 1 == 0:
+			next = posmod(next + step, _models.size())
+		select(next)
 	elif event is InputEventKey and event.pressed and not event.echo and event.physical_keycode >= KEY_1 and event.physical_keycode < KEY_1 + _models.size():
 		select(event.physical_keycode - KEY_1)
 	elif event.is_action_pressed("reload"):
@@ -139,7 +148,7 @@ func _update_scope(delta: float) -> void:
 
 ## Сменить ствол. Недоделанная перезарядка пропадает, патроны в отложенном помнятся.
 func select(i: int) -> void:
-	if i == _want:
+	if i == _want or allowed >> i & 1 == 0:
 		return
 	_want = i
 	reloading = false
@@ -149,6 +158,27 @@ func select(i: int) -> void:
 	if _swap >= 0.5: # новый уже на виду: убираем и его, с того же места
 		_swap = 1.0 - _swap if _swap < 1.0 else 0.0
 	switched.emit(i)
+
+
+## Разрешить только эти стволы и взять первый из них, если нынешний нельзя.
+func allow(mask: int) -> void:
+	allowed = mask & 0xFF if mask & 0xFF else 0xFF
+	if allowed >> index & 1 == 0:
+		_want = 0
+		while allowed >> _want & 1 == 0:
+			_want += 1
+		_take(_want)
+		switched.emit(_want)
+
+
+## Сервер подтвердил попадание.
+func confirm(kind: String) -> void:
+	_play(kind)
+	target_hit.emit(kind)
+
+
+func shot_sound(i: int) -> AudioStream:
+	return _sounds["shot_" + Arsenal.LIST[i].id].stream
 
 
 func _take(i: int) -> void:
@@ -252,11 +282,10 @@ func _fire(delta: float) -> void:
 	if hit:
 		to = hit.position
 		if hit.collider.has_method("take_hit"):
-			fx.sparks(hit.position, hit.normal)
+			fx.body_hit(hit.position, hit.normal)
 			var kind: String = hit.collider.take_hit(spec.damage, hit.position, dir)
 			if kind != "":
-				_play(kind)
-				target_hit.emit(kind)
+				confirm(kind)
 		else:
 			fx.impact(hit.position, hit.normal)
 	var muzzle := _to_world(_model.muzzle)
@@ -277,6 +306,7 @@ func _fire(delta: float) -> void:
 	_flash_light.global_position = muzzle
 	_play("shot_" + spec.id, randf_range(0.96, 1.04))
 	fired.emit()
+	shot.emit(from, dir)
 
 
 func _eject() -> void:
@@ -315,6 +345,7 @@ func _advance_reload(delta: float) -> void:
 	if t >= RELOAD_TIME:
 		ammo = mag_size
 		reloading = false
+		reloaded.emit(index)
 
 
 ## Время перезарядки в шкале, на которую расписаны движения.
@@ -542,15 +573,7 @@ func _make_flash() -> void:
 
 
 func _make_sounds() -> void:
-	if AudioServer.get_bus_index("Guns") < 0:
-		var bus := AudioServer.bus_count
-		AudioServer.add_bus(bus)
-		AudioServer.set_bus_name(bus, "Guns")
-		var rev := AudioEffectReverb.new()
-		rev.room_size = 0.65
-		rev.damping = 0.6
-		rev.wet = 0.16
-		AudioServer.add_bus_effect(bus, rev)
+	Sound.setup()
 	var streams := {
 		"hit": Synth.clicks([0.0], 2300.0, 60.0, 0.45),
 		"head": Synth.clicks([0.0, 0.05], 3100.0, 38.0, 0.45),
@@ -567,7 +590,7 @@ func _make_sounds() -> void:
 		var p := AudioStreamPlayer.new()
 		p.stream = streams[key]
 		# Сигнал попадания не должен тонуть в эхе выстрела.
-		p.bus = "Master" if key in ["hit", "head", "kill"] else "Guns"
+		p.bus = "Master" if key in ["hit", "head", "kill"] else Sound.SPACE
 		p.max_polyphony = 6
 		p.volume_db = -5.0 if key.begins_with("shot") else -9.0
 		add_child(p)
