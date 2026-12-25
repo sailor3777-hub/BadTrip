@@ -15,6 +15,8 @@ func _ready() -> void:
 	if not args.is_empty():
 		Tuning.values.enemies = float(args[0])
 		main.get_node("Player").health = 1e9
+	if args.size() > 2: # третий: номер ствола с нуля
+		main.get_node("Player").weapon.select(int(args[2]))
 	await get_tree().process_frame
 	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
 	Engine.max_fps = 0

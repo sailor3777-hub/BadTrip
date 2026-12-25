@@ -1,43 +1,10 @@
-extends Node3D
+extends "res://weapons/gun_model.gd"
 ## Модель по пропорциям Beretta 92: открытый сверху затвор, ствол, рукоять со щёчками.
-## Ноль модели на оси ствола, над спусковым крючком.
-
-const Kit = preload("res://weapons/mesh_kit.gd")
-const STEEL = preload("res://weapons/steel.gdshader")
-const VIEW_LAYER := 2 # отдельный слой: для оружия в руках свой свет
-const VIEW_FOV := 52.0 # своя перспектива, чтобы широкий угол обзора не вытягивал пистолет
-const MUZZLE := Vector3(0, 0, -0.130)
-const EJECT := Vector3(0.012, 0.012, -0.012)
-const MAG_AXIS := Vector3(0, -0.96, 0.27)
-const SLIDE_TRAVEL := 0.040
-
-var slide := Node3D.new()
-var mag := Node3D.new()
-var trigger := Node3D.new()
-var hammer := Node3D.new()
 
 
 func _init() -> void:
-	var black := steel(Color(0.075, 0.08, 0.095), 0.30, 0.65, 1.0, 0.12)
-	var frame := steel(Color(0.05, 0.053, 0.062), 0.46, 0.45, 0.8)
-	var bright := steel(Color(0.55, 0.57, 0.6), 0.2, 0.92, 0.0, 0.25)
-	var dark := steel(Color(0.004, 0.004, 0.005), 0.9, 0.0, 0.0)
-	var small := steel(Color(0.045, 0.047, 0.055), 0.36, 0.6, 1.0)
-	var brass := steel(Color(0.72, 0.42, 0.14), 0.24, 0.9, 0.0)
-	var mark := steel(Color(0.42, 0.45, 0.5), 0.5, 0.3, 0.0)
-	var dot := steel(Color(0.6, 1.0, 0.9), 0.5, 0.0, 0.0, 0.0, Color(0.3, 1.0, 0.85), 1.6)
-	var neon := steel(Color(0.01, 0.01, 0.01), 0.3, 0.0, 0.0, 0.0, Color(0.1, 0.94, 0.85), 1.5)
-	var red := steel(Color(0.5, 0.01, 0.01), 0.5, 0.0, 0.0, 0.0, Color(1.0, 0.05, 0.03), 0.5)
-	var grip := metal(Color(0.035, 0.035, 0.04), 0.62, 0.0)
-	grip.normal_enabled = true
-	grip.normal_texture = _checker()
-	grip.normal_scale = 1.3
-	grip.uv1_triplanar = true
-	grip.uv1_scale = Vector3.ONE * 95.0
-
-	for n: Node3D in [slide, mag, trigger, hammer]:
-		add_child(n)
-
+	super()
+	var grip := _rubber()
 	# Затвор с вырезом сверху, в котором виден ствол. Снизу он шире, кверху скошен.
 	var side := [Vector2(-76, -11), Vector2(122, -11), Vector2(122, 6), Vector2(118.5, 9), Vector2(97, 9),
 		Vector2(91, 0), Vector2(26, 0), Vector2(17, 9), Vector2(-71, 9), Vector2(-76, 4)]
@@ -124,93 +91,3 @@ func _init() -> void:
 	tip.position = Kit.to3(-41, -33.5, 0)
 	tip.rotation.x = PI / 2
 	_part(mag, Kit.extrude([Vector2(-43, -116), Vector2(-99, -116), Vector2(-102, -121), Vector2(-98, -125), Vector2(-44, -125), Vector2(-41, -121)], 31, 3.0), frame)
-
-
-## Воронёный металл: краска, стёртая по кромкам, и отражение комнаты.
-static func steel(color: Color, rough: float, metallic: float, wear: float, brushed := 0.0, glow := Color.BLACK, power := 0.0) -> ShaderMaterial:
-	var m := ShaderMaterial.new()
-	m.shader = STEEL
-	m.set_shader_parameter("fov_override", VIEW_FOV)
-	m.set_shader_parameter("paint", color)
-	m.set_shader_parameter("rough", rough)
-	m.set_shader_parameter("metal", metallic)
-	m.set_shader_parameter("wear", wear)
-	m.set_shader_parameter("brushed", brushed)
-	m.set_shader_parameter("glow", glow)
-	m.set_shader_parameter("glow_power", power)
-	return m
-
-
-## Материал, который рисуется со своей перспективой и не втыкается в стены.
-static func metal(color: Color, rough: float, metallic: float) -> StandardMaterial3D:
-	var m := StandardMaterial3D.new()
-	m.albedo_color = color
-	m.roughness = rough
-	m.metallic = metallic
-	view_only(m)
-	return m
-
-
-static func view_only(m: BaseMaterial3D) -> void:
-	m.use_fov_override = true
-	m.fov_override = VIEW_FOV
-	m.use_z_clip_scale = true
-	m.z_clip_scale = 0.35
-
-
-static func _font() -> Font:
-	var f := SystemFont.new() # у Bahnschrift контуры букв пересекаются, объёмными они не строятся
-	f.font_names = PackedStringArray(["Arial", "sans-serif"])
-	f.font_weight = 700
-	return f
-
-
-## Гравировка на обоих бортах затвора.
-func _text(parent: Node3D, text: String, height: float, at: Vector2, mat: Material) -> void:
-	var mesh := TextMesh.new()
-	mesh.text = text
-	mesh.font = _font()
-	mesh.font_size = 32
-	mesh.depth = 0.02
-	for s: float in [-1.0, 1.0]:
-		var mi := _part(parent, mesh, mat)
-		mi.position = Kit.to3(at.x, at.y, 13.5 * s)
-		mi.rotation.y = PI / 2 * s
-		mi.scale = Vector3.ONE * height * Kit.MM / (23.0 * mesh.pixel_size) # строить сразу мелкой нельзя: буквы с дырками пропадают
-
-
-func _part(parent: Node3D, mesh: Mesh, mat: Material) -> MeshInstance3D:
-	var mi := MeshInstance3D.new()
-	mi.mesh = mesh
-	mi.material_override = mat
-	mi.layers = VIEW_LAYER
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	parent.add_child(mi)
-	return mi
-
-
-## Цилиндр: вдоль ствола или поперёк (across).
-func _rod(parent: Node3D, at: Vector2, w: float, radius: float, length: float, across: bool, mat: Material) -> void:
-	var mesh := CylinderMesh.new()
-	mesh.top_radius = radius * Kit.MM
-	mesh.bottom_radius = radius * Kit.MM
-	mesh.height = length * Kit.MM
-	mesh.radial_segments = 28
-	mesh.rings = 1
-	var mi := _part(parent, mesh, mat)
-	mi.position = Kit.to3(at.x, at.y, w)
-	mi.rotation = Vector3(0, 0, PI / 2) if across else Vector3(PI / 2, 0, 0)
-
-
-## Насечка рукояти: ромбики, сделанные картой нормалей.
-static func _checker() -> Texture2D:
-	var size := 64
-	var img := Image.create(size, size, true, Image.FORMAT_RGB8)
-	for y in size:
-		for x in size:
-			var a := fposmod(float(x + y) / size * 4.0, 1.0) - 0.5
-			var b := fposmod(float(x - y) / size * 4.0, 1.0) - 0.5
-			var n := Vector3(-signf(a) * 0.45 - signf(b) * 0.45, -signf(a) * 0.45 + signf(b) * 0.45, 1.0).normalized()
-			img.set_pixel(x, y, Color(n.x * 0.5 + 0.5, n.y * 0.5 + 0.5, n.z * 0.5 + 0.5))
-	img.generate_mipmaps()
-	return ImageTexture.create_from_image(img)

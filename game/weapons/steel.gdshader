@@ -7,6 +7,7 @@ uniform vec3 paint : source_color = vec3(0.1);
 uniform float rough = 0.4;
 uniform float metal = 0.6;
 uniform float wear = 1.0; // насколько стёрты кромки
+uniform float grain = 0.0; // волокна дерева
 uniform float brushed = 0.0; // штрихи вдоль ствола
 uniform vec3 glow : source_color = vec3(0.0);
 uniform float glow_power = 0.0;
@@ -28,6 +29,8 @@ void fragment() {
 	// Воронение сходит с кромок пятнами.
 	float bare = wear * smoothstep(0.62, 1.05, COLOR.r * 0.72 + (noise(rest * 0.14) * 0.6 + noise(rest * 0.5) * 0.4 - 0.5) * 0.7);
 	ALBEDO = mix(paint * (0.82 + 0.36 * grime), vec3(0.46, 0.47, 0.5), bare * 0.55);
+	float fibre = noise(vec3(rest.x * 0.5, rest.y * 0.5 + noise(rest * 0.03) * 3.0, rest.z * 0.02));
+	ALBEDO *= mix(1.0, 0.45 + 1.0 * fibre, grain);
 	METALLIC = mix(metal, 0.95, bare);
 	ROUGHNESS = clamp(mix(rough + (grime - 0.5) * 0.16, 0.26, bare) + lines * brushed, 0.08, 1.0);
 	vec3 dir = (INV_VIEW_MATRIX * vec4(reflect(-VIEW, NORMAL), 0.0)).xyz;

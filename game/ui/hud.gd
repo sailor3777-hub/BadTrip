@@ -11,6 +11,7 @@ var _blood: ColorRect
 var _pain := 0.0
 var _title: Label
 var _ammo: Ammo
+var _rack: Rack
 
 
 func _ready() -> void:
@@ -75,6 +76,20 @@ func _ready() -> void:
 	_ammo.offset_bottom = -26
 	add_child(_ammo)
 
+	_rack = Rack.new()
+	_rack.gun = player.weapon
+	_rack.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_rack.anchor_left = 1.0
+	_rack.anchor_right = 1.0
+	_rack.anchor_top = 1.0
+	_rack.anchor_bottom = 1.0
+	_rack.offset_left = -302
+	_rack.offset_right = -32
+	_rack.offset_top = -402
+	_rack.offset_bottom = -150
+	add_child(_rack)
+	player.weapon.switched.connect(_rack.pop)
+
 
 func set_death_text(text: String) -> void:
 	_title.text = text
@@ -115,7 +130,7 @@ func _process(delta: float) -> void:
 	var low := clampf(1.0 - player.health / 35.0, 0.0, 1.0) * (0.35 + 0.12 * sin(Time.get_ticks_msec() * 0.006))
 	_blood.material.set_shader_parameter("power", 1.0 if player.dead else maxf(_pain, low))
 	_speedo.show_values(player.horizontal_speed(), player.peak_speed)
-	_ammo.show_values(player.weapon.ammo, player.weapon.MAG_SIZE, player.weapon.reloading)
+	_ammo.show_values(player.weapon.ammo, player.weapon.mag_size, player.weapon.reloading, player.weapon.spec.name)
 
 
 class Crosshair extends Control:
@@ -194,9 +209,11 @@ class Ammo extends "res://ui/carbon.gd".Plate:
 	var _left := -1
 	var _size := 1
 	var _busy := false
+	var _name := ""
 
-	func show_values(left: int, mag: int, busy: bool) -> void:
-		if left != _left or busy != _busy:
+	func show_values(left: int, mag: int, busy: bool, title: String) -> void:
+		if left != _left or busy != _busy or title != _name:
+			_name = title
 			_left = left
 			_size = mag
 			_busy = busy
@@ -214,11 +231,46 @@ class Ammo extends "res://ui/carbon.gd".Plate:
 		var f := Carbon.digit_font()
 		draw_string(f, Vector2(scr.position.x + 12, 60), "%2d" % _left, HORIZONTAL_ALIGNMENT_LEFT, -1, 44, color)
 		draw_string(f, Vector2(scr.position.x + 72, 60), "/ %d" % _size, HORIZONTAL_ALIGNMENT_LEFT, -1, 22, Carbon.SCREEN_DIM)
-		var note := "ЗАРЯЖАЮ" if _busy else "9 ММ"
+		var note := "ЗАРЯЖАЮ" if _busy else _name
 		draw_string(f, Vector2(scr.position.x, 34), note, HORIZONTAL_ALIGNMENT_RIGHT, scr.size.x - 12, 16, Carbon.WARN if _busy else Carbon.SCREEN_DIM)
 		var step := (scr.size.x - 24) / _size
 		for i in _size:
 			draw_rect(Rect2(scr.position.x + 12 + i * step, 74, step - 3, 12), color if i < _left else Color("123124"))
+
+
+## Список оружия с номерами клавиш: появляется при смене и гаснет.
+class Rack extends "res://ui/carbon.gd".Plate:
+	const Arsenal = preload("res://weapons/arsenal.gd")
+	var gun: Node3D
+	var _left := 0.0
+	var _index := 0
+
+	func _ready() -> void:
+		modulate.a = 0.0
+
+	func pop(index: int) -> void:
+		_index = index
+		_left = 1.6
+		queue_redraw()
+
+	func _process(delta: float) -> void:
+		_left = maxf(_left - delta, 0.0)
+		modulate.a = minf(_left * 3.0, 1.0)
+
+	func _draw() -> void:
+		super._draw()
+		var scr := Rect2(28, 14, size.x - 56, size.y - 28)
+		Carbon.screen(self, scr)
+		var f := Carbon.digit_font()
+		var row := scr.size.y / Arsenal.LIST.size()
+		for i in Arsenal.LIST.size():
+			var y := scr.position.y + row * i
+			var on := i == _index
+			if on:
+				draw_rect(Rect2(scr.position.x + 4, y + 3, scr.size.x - 8, row - 6), Color("123124"))
+				draw_rect(Rect2(scr.position.x + 4, y + 3, 4, row - 6), Carbon.LED)
+			var c: Color = Carbon.SCREEN_TEXT if on else Carbon.SCREEN_DIM
+			draw_string(f, Vector2(scr.position.x + 18, y + row * 0.5 + 7), "%d  %s" % [i + 1, Arsenal.LIST[i].name], HORIZONTAL_ALIGNMENT_LEFT, -1, 20, c)
 
 
 class Speedo extends "res://ui/carbon.gd".Plate:

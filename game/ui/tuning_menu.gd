@@ -72,7 +72,7 @@ func _ready() -> void:
 	_add_button(row, "ГЛАВНОЕ МЕНЮ", func() -> void:
 		get_tree().paused = false
 		get_tree().change_scene_to_file(Rules.START_MENU))
-	box.add_child(_label("WASD бег   ПРОБЕЛ прыжок   CTRL или C присед   Q / E наклон\nЛКМ огонь   R перезарядка   " + ("TAB счёт" if Rules.deathmatch else "T на старт") + "   ESC меню   F11 окно\nЧисло можно ввести руками: щёлкни по нему, набери, нажми ENTER", 15, Carbon.ENGRAVE))
+	box.add_child(_label("WASD бег   ПРОБЕЛ прыжок   CTRL или C присед   Q / E наклон\nЛКМ огонь   R перезарядка   1–7 или колесо: оружие   " + ("TAB счёт" if Rules.deathmatch else "T на старт") + "   ESC меню   F11 окно\nЧисло можно ввести руками: щёлкни по нему, набери, нажми ENTER", 15, Carbon.ENGRAVE))
 
 	var h := box.get_combined_minimum_size().y + 54
 	# Чуть выше центра, чтобы не закрывать приборы внизу.

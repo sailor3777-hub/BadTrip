@@ -89,7 +89,7 @@ func tracer(from: Vector3, to: Vector3) -> void:
 	tw.tween_callback(mi.queue_free)
 
 
-func eject(xf: Transform3D, vel: Vector3, player: PhysicsBody3D) -> void:
+func eject(xf: Transform3D, vel: Vector3, player: PhysicsBody3D, size := Vector3.ONE) -> void:
 	var shell: RigidBody3D
 	if _shells.size() < MAX_SHELLS:
 		shell = _make_shell()
@@ -100,6 +100,7 @@ func eject(xf: Transform3D, vel: Vector3, player: PhysicsBody3D) -> void:
 		shell = _shells[_shell_i]
 		_shell_i = (_shell_i + 1) % MAX_SHELLS
 	shell.global_transform = xf
+	shell.get_meta("mesh").scale = size
 	shell.linear_velocity = vel
 	shell.angular_velocity = Vector3(randf_range(-20, 20), randf_range(-30, 30), randf_range(-20, 20))
 	shell.sleeping = false
@@ -140,6 +141,7 @@ func _make_shell() -> RigidBody3D:
 	mi.mesh = mesh
 	mi.material_override = brass
 	body.add_child(mi)
+	body.set_meta("mesh", mi)
 	var snd := AudioStreamPlayer3D.new()
 	snd.stream = _tink
 	snd.unit_size = 3.0

@@ -25,6 +25,19 @@ func _initialize() -> void:
 	hands = Hands.new()
 	root.add_child(hands)
 	await process_frame
+	if "long" in OS.get_cmdline_user_args():
+		for id: String in ["mp5", "ak47", "m4"]:
+			var gun: Node3D = load("res://weapons/%s_model.gd" % id).new()
+			solids.clear()
+			for row: Array in gun.solids:
+				solids.append([row[0], PackedVector2Array(row[1])])
+			hands.place("l", Grip.fore(gun.support), Grip.ELBOW.long)
+			print("== ", id)
+			for f: String in Hands.FINGERS:
+				_fit("l", f, true)
+			gun.free()
+		quit()
+		return
 	for row: Array in SOLIDS:
 		solids.append([row[0], PackedVector2Array(row[1])])
 	for s: String in ["r", "l"]:
@@ -37,7 +50,11 @@ func _initialize() -> void:
 	quit()
 
 
-func _fit(s: String, f: String) -> void:
+var free_thumb := false # на цевье большой палец просто прилегает, без своей цели
+
+
+func _fit(s: String, f: String, on_fore := false) -> void:
+	free_thumb = on_fore
 	var limits: Array = (THUMB_LIMITS if f == "thumb" else LIMITS).duplicate()
 	if s == "r" and f == "index":
 		limits[0] = Vector2(-0.35, 1.0)
@@ -79,8 +96,8 @@ func _cost(s: String, f: String, curl: Array) -> float:
 	for k in 3:
 		for t: float in [0.33, 0.66, 1.0]:
 			var d := _distance(j[k].lerp(j[k + 1], t)) - r
-			sum += d * d * 6.0 if d < 0.0 else (d * k if not Grip.TOUCH[s].has(f) else 0.0) # внутрь нельзя, снаружи поближе
-	if Grip.TOUCH[s].has(f):
+			sum += d * d * 6.0 if d < 0.0 else (d * k if free_thumb or not Grip.TOUCH[s].has(f) else 0.0) # внутрь нельзя, снаружи поближе
+	if not free_thumb and Grip.TOUCH[s].has(f):
 		var tip := Vector3(j[3].x, j[3].y, j[3].z) * 1000.0
 		var goal: Vector3 = Grip.TOUCH[s][f]
 		var want := Vector3(goal.z, goal.y, -goal.x)

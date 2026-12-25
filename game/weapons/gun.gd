@@ -1,29 +1,39 @@
 extends Node3D
-## 9-мм пистолет. Один щелчок, один выстрел. Пуля летит туда, где прицел.
+## Оружие в руках игрока: стрельба, перезарядка, смена ствола. Пуля летит туда, где прицел.
+## Сами стволы и их числа в arsenal.gd.
 
 signal target_hit(kind: String) ## "hit", "head" или "kill"
 
 signal fired
 
-const Model = preload("res://weapons/beretta_model.gd")
+signal switched(index: int)
+
+const Model = preload("res://weapons/gun_model.gd")
+const Arsenal = preload("res://weapons/arsenal.gd")
 const Hands = preload("res://weapons/hands.gd")
 const Grip = preload("res://weapons/grip.gd")
 const Fx = preload("res://weapons/bullet_fx.gd")
 const Synth = preload("res://core/synth.gd")
 
-const MAG_SIZE := 15
-const FIRE_INTERVAL := 0.11
 const CLICK_BUFFER := 0.12 # щелчок чуть раньше срока не теряется
 const RANGE := 300.0
-const DAMAGE := 25.0
-const RELOAD_TIME := 1.45
-const HOLD := Vector3(0.082, -0.088, -0.36)
+const RELOAD_TIME := 1.45 # движения рук расписаны на это время, у других стволов растягиваются
+const SWITCH_TIME := 0.36
 
 var player: CharacterBody3D
-var ammo := MAG_SIZE
+var index := 0
+var spec: Dictionary = Arsenal.LIST[0]
+var mag_size: int = spec.mag
+var ammo := mag_size
+var trigger_held := false
 var reloading := false
 var fx: Fx
 
+var _models: Array[Model] = []
+var _ammo_left := [] # патроны в отложенных стволах
+var _want := 0
+var _swap := 1.0 # доля смены: до половины убираем старый, потом достаём новый
+var _dry := false # перезаряжаем пустой: нужно взвести
 var _model: Model
 var _hands: Hands
 var _cooldown := 0.0
@@ -47,13 +57,17 @@ var _sounds := {}
 
 
 func _ready() -> void:
-	_model = Model.new()
-	add_child(_model)
+	for row: Dictionary in Arsenal.LIST:
+		var m: Model = row.model.new()
+		m.visible = false
+		add_child(m)
+		_models.append(m)
+		_ammo_left.append(row.mag)
+	_model = _models[0]
 	_hands = Hands.new()
 	add_child(_hands)
-	for s: String in ["r", "l"]:
-		_hands.place(s, Grip.hand(s), Grip.ELBOW[s])
-		_hands.pose(s, Grip.CURLS[s])
+	_hands.place("r", Grip.hand("r"), Grip.ELBOW.r)
+	_hands.pose("r", Grip.CURLS.r)
 	fx = Fx.new()
 	player.get_parent().add_child.call_deferred(fx)
 	_add_view_light(Vector3(-1.1, 1.2, 0.5), Color(1.0, 0.95, 0.88), 1.7)
@@ -61,13 +75,20 @@ func _ready() -> void:
 	_add_view_light(Vector3(1.3, -0.1, -0.8), Color(0.3, 0.95, 1.0), 1.1)
 	_make_flash()
 	_make_sounds()
+	_take(0)
 
 
 func _unhandled_input(event: InputEvent) -> void:
 	if not player.mouse_look or player.dead: # открыто меню или убит
 		return
 	if event.is_action_pressed("fire"):
+		trigger_held = true
 		pull_trigger()
+	elif event is InputEventMouseButton and event.pressed and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
+		var step := 1 if event.button_index == MOUSE_BUTTON_WHEEL_DOWN else -1
+		select(posmod(_want + step, _models.size()))
+	elif event is InputEventKey and event.pressed and not event.echo and event.physical_keycode >= KEY_1 and event.physical_keycode < KEY_1 + _models.size():
+		select(event.physical_keycode - KEY_1)
 	elif event.is_action_pressed("reload"):
 		start_reload()
 
@@ -76,15 +97,51 @@ func pull_trigger() -> void:
 	_click = CLICK_BUFFER
 
 
+## Сменить ствол. Недоделанная перезарядка пропадает, патроны в отложенном помнятся.
+func select(i: int) -> void:
+	if i == _want:
+		return
+	_want = i
+	reloading = false
+	_click = 0.0
+	if _swap >= 0.5: # новый уже на виду: убираем и его, с того же места
+		_swap = 1.0 - _swap if _swap < 1.0 else 0.0
+	switched.emit(i)
+
+
+func _take(i: int) -> void:
+	_ammo_left[index] = ammo
+	_model.visible = false
+	index = i
+	spec = Arsenal.LIST[i]
+	mag_size = spec.mag
+	ammo = _ammo_left[i]
+	_model = _models[i]
+	_model.visible = true
+	_slide_locked = spec.holds_open and ammo == 0
+	_dry = false
+	_since_shot = 9.0
+	_cooldown = 0.0
+	_bloom = 0.0
+	_kick = 0.0
+	_flash.position = _model.muzzle + Vector3(0, 0, -0.012)
+	_hand_flash.position = _model.muzzle + Vector3(0, 0.08, -0.08)
+
+
 func refill() -> void:
-	ammo = MAG_SIZE
+	for i in _models.size():
+		_ammo_left[i] = Arsenal.LIST[i].mag
+	ammo = mag_size
+	_dry = false
+	trigger_held = false
 	reloading = false
 	_slide_locked = false
 	_click = 0.0
 
 
 func start_reload() -> void:
-	if not reloading and ammo < MAG_SIZE:
+	if not reloading and _swap >= 1.0 and ammo < mag_size:
+		_dry = ammo == 0
 		reloading = true
 		_reload_t = 0.0
 		_reload_step = 0
@@ -99,11 +156,18 @@ func _process(delta: float) -> void:
 	_cooldown -= delta
 	_since_shot += delta
 	_bloom = maxf(_bloom - 5.0 * delta, 0.0)
+	if _swap < 1.0:
+		_swap = minf(_swap + delta / SWITCH_TIME, 1.0)
+		if _swap >= 0.5 and index != _want:
+			_take(_want)
+	trigger_held = trigger_held and player.mouse_look and Input.is_action_pressed("fire")
+	if trigger_held and spec.auto and ammo > 0:
+		_click = maxf(_click, delta * 2.0) # очередь, пока кнопка нажата
 	if _click > 0.0:
-		if _cooldown <= 0.0 and not reloading:
+		if _cooldown <= 0.0 and not reloading and _swap >= 1.0:
 			_click = 0.0
 			if ammo > 0:
-				_fire()
+				_fire(delta)
 			else:
 				_play("dry")
 				start_reload()
@@ -113,14 +177,15 @@ func _process(delta: float) -> void:
 	_animate(delta)
 
 
-func _fire() -> void:
+func _fire(delta: float) -> void:
 	ammo -= 1
-	_cooldown = FIRE_INTERVAL
+	# У очереди остаток кадра не теряется, иначе темп зависел бы от FPS.
+	_cooldown = spec.interval + (maxf(_cooldown, -delta) if spec.auto else 0.0)
 	_since_shot = 0.0
-	_slide_locked = ammo == 0
+	_slide_locked = spec.holds_open and ammo == 0
 
 	var cam: Camera3D = player.camera
-	var spread := deg_to_rad((0.08 + _bloom) * float(Tuning.values.pistol_spread) / 100.0)
+	var spread := deg_to_rad((spec.spread + _bloom) * float(Tuning.values.pistol_spread) / 100.0)
 	var off := Vector2.from_angle(randf() * TAU) * sqrt(randf()) * tan(spread)
 	var dir := (cam.global_basis * Vector3(off.x, off.y, -1.0)).normalized()
 	var from := cam.global_position
@@ -133,44 +198,58 @@ func _fire() -> void:
 		to = hit.position
 		if hit.collider.has_method("take_hit"):
 			fx.sparks(hit.position, hit.normal)
-			var kind: String = hit.collider.take_hit(DAMAGE, hit.position, dir)
+			var kind: String = hit.collider.take_hit(spec.damage, hit.position, dir)
 			if kind != "":
 				_play(kind)
 				target_hit.emit(kind)
 		else:
 			fx.impact(hit.position, hit.normal)
-	var muzzle := _to_world(Model.MUZZLE)
+	var muzzle := _to_world(_model.muzzle)
 	fx.tracer(muzzle, to)
 	var side := cam.global_basis
 	fx.eject(
-		Transform3D(side * Basis(Vector3.RIGHT, PI / 2), _to_world(Model.EJECT)),
-		player.velocity + side * Vector3(randf_range(1.8, 2.6), randf_range(1.6, 2.4), randf_range(0.0, 0.7)), player)
+		Transform3D(side * Basis(Vector3.RIGHT, PI / 2), _to_world(_model.eject)),
+		player.velocity + side * Vector3(randf_range(1.8, 2.6), randf_range(1.6, 2.4), randf_range(0.0, 0.7)), player, spec.shell)
 
 	var recoil := float(Tuning.values.pistol_recoil) / 100.0
-	player.recoil += Vector2(deg_to_rad(1.25), deg_to_rad(randf_range(-0.3, 0.3))) * recoil
-	_bloom = minf(_bloom + 0.55, 2.4)
-	_kick = minf(_kick + 1.0, 1.6)
+	player.recoil += Vector2(deg_to_rad(spec.recoil.x), deg_to_rad(randf_range(-spec.recoil.y, spec.recoil.y))) * recoil
+	_bloom = minf(_bloom + spec.bloom, spec.bloom_max)
+	_kick = minf(_kick + spec.kick, 1.6 * maxf(spec.kick, 0.6))
 	_kick_roll = randf_range(-1.0, 1.0)
 	_flash.rotation.z = randf() * TAU
-	_flash.scale = Vector3.ONE * randf_range(0.8, 1.2)
+	_flash.scale = Vector3.ONE * randf_range(0.8, 1.2) * spec.flash
 	_flash_light.global_position = muzzle
-	_play("shot", randf_range(0.96, 1.04))
+	_play("shot_" + spec.id, randf_range(0.96, 1.04))
 	fired.emit()
 
 
 func _advance_reload(delta: float) -> void:
 	_reload_t += delta
+	var t := _phase()
 	var marks := [0.16, 0.74, 1.12]
 	var names := ["mag_out", "mag_in", "slide"]
-	while _reload_step < 3 and _reload_t >= marks[_reload_step]:
-		if _reload_step < 2 or _slide_locked:
+	while _reload_step < 3 and t >= marks[_reload_step]:
+		if _reload_step < 2 or _dry:
 			_play(names[_reload_step])
 		if _reload_step == 2:
 			_slide_locked = false
 		_reload_step += 1
-	if _reload_t >= RELOAD_TIME:
-		ammo = MAG_SIZE
+	if t >= RELOAD_TIME:
+		ammo = mag_size
 		reloading = false
+
+
+## Время перезарядки в шкале, на которую расписаны движения.
+func _phase() -> float:
+	return _reload_t * RELOAD_TIME / spec.reload
+
+
+## Насколько рукоятка взвода оттянута: только если магазин кончился совсем.
+func _pull() -> float:
+	if not reloading or not _dry or spec.holds_open:
+		return 0.0
+	var t := _phase()
+	return smoothstep(1.0, 1.1, t) if t < 1.12 else maxf(1.0 - (t - 1.12) / 0.04, 0.0)
 
 
 func _animate(delta: float) -> void:
@@ -182,7 +261,9 @@ func _animate(delta: float) -> void:
 		back = 0.92
 	elif _since_shot < 0.085:
 		back = 1.0 - (_since_shot - 0.025) / 0.06
-	_model.slide.position.z = back * Model.SLIDE_TRAVEL
+	var pull := _pull()
+	_model.slide.position.z = maxf(back, pull) * _model.travel
+	_model.handle.position.z = pull * _model.travel
 	_model.hammer.rotation.x = 0.5 * minf(back * 2.0, 1.0)
 	_model.trigger.rotation.x = -0.3 * clampf(1.0 - _since_shot / 0.12, 0.0, 1.0)
 	_flash.visible = _since_shot < 0.035
@@ -190,7 +271,7 @@ func _animate(delta: float) -> void:
 	_hand_flash.light_energy = _flash_light.light_energy * 0.12
 
 	_kick *= exp(-13.0 * delta)
-	var pos := HOLD + Vector3(0, 0.006, 0.038) * _kick
+	var pos: Vector3 = spec.hold + Vector3(0, 0.006, 0.038) * _kick
 	var rot := Vector3(0.17 * _kick, 0.035, 0.05 * _kick_roll * _kick)
 
 	# Шаги, инерция поворота и приземление.
@@ -211,17 +292,22 @@ func _animate(delta: float) -> void:
 	_model.mag.visible = true
 	_model.mag.position = Vector3.ZERO
 	if reloading:
-		var t := _reload_t
+		var t := _phase()
+		var long := _model.support != Vector3.ZERO
 		var tilt := smoothstep(0.0, 0.2, t) * (1.0 - smoothstep(1.12, RELOAD_TIME, t))
 		var bump := maxf(1.0 - absf(t - 0.78) / 0.09, 0.0)
-		pos += Vector3(-0.055, 0.095 + bump * 0.012, -0.02) * tilt
-		rot += Vector3(0.32, 0.25, -0.5) * tilt
+		pos += (Vector3(-0.03, 0.055 + bump * 0.012, -0.03) if long else Vector3(-0.055, 0.095 + bump * 0.012, -0.02)) * tilt
+		rot += (Vector3(0.26, 0.2, -0.42) if long else Vector3(0.32, 0.25, -0.5)) * tilt
 		if t > 0.16 and t < 0.74:
 			var drop := (t - 0.16) / 0.16
 			var rise := clampf((t - 0.42) / 0.32, 0.0, 1.0)
 			# Старый падает сам, новый приносит левая рука: сбоку снизу, под конец ровно вдоль рукояти.
-			_model.mag.position = Model.MAG_AXIS * (drop * drop * 0.16) if t < 0.42 else _mag_path(rise)
+			_model.mag.position = _model.mag_axis * (drop * drop * 0.16) if t < 0.42 else _mag_path(rise)
 			_model.mag.visible = t < 0.36 or t > 0.42
+	if _swap < 1.0: # ствол уходит вниз и поднимается новый
+		var low := 1.0 - absf(smoothstep(0.0, 1.0, _swap) * 2.0 - 1.0)
+		pos += Vector3(0.02, -0.26, 0.05) * low
+		rot.x -= 0.7 * low
 	position = pos
 	rotation = rot
 	_move_hands()
@@ -229,7 +315,7 @@ func _animate(delta: float) -> void:
 
 func _mag_path(k: float) -> Vector3:
 	var far := pow(1.0 - smoothstep(0.0, 0.75, k), 1.5)
-	return Model.MAG_AXIS * (1.0 - k) * 0.12 + Vector3(-0.13, -0.17, 0.08) * far
+	return _model.mag_axis * (1.0 - k) * 0.12 + Vector3(-0.13, -0.17, 0.08) * far
 
 
 ## Палец жмёт на спуск, левая рука меняет магазин.
@@ -240,13 +326,15 @@ func _move_hands() -> void:
 	index[2] += 0.12 * pull
 	_hands.bend("r", "index", index)
 	var thumb: Array = Grip.CURLS.r.thumb.duplicate()
-	var t := _reload_t if reloading else 9.0
+	var t := _phase() if reloading else 9.0
 	var press := maxf(1.0 - absf(t - 0.12) / 0.1, 0.0) + maxf(1.0 - absf(t - 1.12) / 0.12, 0.0)
 	thumb[1] += 0.35 * press # кнопка магазина, потом затвор
 	_hands.bend("r", "thumb", thumb)
 
-	var home := Grip.hand("l")
-	var low := Transform3D(Grip.under_mag(Vector3.ZERO).basis, Grip.BELT)
+	var long := _model.support != Vector3.ZERO
+	var home := Grip.fore(_model.support) if long else Grip.hand("l")
+	var hold: Dictionary = Grip.LONG[spec.id] if long else Grip.CURLS.l
+	var low := Transform3D(Grip.under_mag(_model.mag_base).basis, Grip.BELT)
 	var at := home
 	var open := 0.0 # 0 обычный хват, 1 ладонь под магазином
 	if t < 0.42:
@@ -254,18 +342,32 @@ func _move_hands() -> void:
 		at = home.interpolate_with(low, smoothstep(0.04, 0.36, t))
 	elif t < 0.86:
 		open = 1.0
-		var carry := Grip.under_mag(_model.mag.position + Vector3(0, 0.01, 0) * maxf(1.0 - absf(t - 0.78) / 0.09, 0.0))
+		var carry := Grip.under_mag(_model.mag_base + _model.mag.position + Vector3(0, 0.01, 0) * maxf(1.0 - absf(t - 0.78) / 0.09, 0.0))
 		at = low.interpolate_with(carry, smoothstep(0.42, 0.5, t))
+	elif t < RELOAD_TIME and _dry and not _model.charge.is_empty():
+		# Кончился совсем: рука идёт к рукоятке взвода и только потом на место.
+		var c: Dictionary = _model.charge
+		var grab := Grip.touch(c.at + Vector3(0, 0, _pull() * _model.travel), c.palm, c.fingers)
+		var out := Vector3(-0.06, 0.0, 0.0)
+		if t < 1.12:
+			var go := smoothstep(0.86, 1.0, t)
+			at = Grip.under_mag(_model.mag_base).interpolate_with(grab, go)
+			at.origin += out * sin(go * PI)
+		else:
+			var go := smoothstep(1.13, 1.42, t)
+			at = grab.interpolate_with(home, go)
+			at.origin += out * sin(go * PI)
+		open = 1.0 - smoothstep(1.2, 1.42, t)
 	elif t < RELOAD_TIME:
 		var back := smoothstep(0.86, 1.2, t)
 		open = 1.0 - smoothstep(0.95, 1.25, t)
-		at = Grip.under_mag(Vector3.ZERO).interpolate_with(home, back)
+		at = Grip.under_mag(_model.mag_base).interpolate_with(home, back)
 		at.origin += Vector3(-0.055, -0.02, 0.0) * sin(back * PI) # обойти рукоять, а не сквозь неё
-	_hands.place("l", at, Grip.ELBOW.l)
+	_hands.place("l", at, Grip.ELBOW.long if long else Grip.ELBOW.l)
 	for f: String in Hands.FINGERS:
 		var curl := []
 		for k in 4:
-			curl.append(lerpf(Grip.CURLS.l[f][k], Grip.PALM_CURLS[f][k], open))
+			curl.append(lerpf(hold[f][k], Grip.PALM_CURLS[f][k], open))
 		_hands.bend("l", f, curl)
 
 
@@ -318,9 +420,8 @@ func _make_flash() -> void:
 	_flash.material_override = mat
 	_flash.layers = Model.VIEW_LAYER
 	_flash.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_flash.position = Model.MUZZLE + Vector3(0, 0, -0.012)
 	_flash.visible = false
-	_model.add_child(_flash)
+	add_child(_flash)
 	_flash_light = OmniLight3D.new()
 	_flash_light.light_color = Color(1.0, 0.7, 0.35)
 	_flash_light.light_energy = 0.0
@@ -333,7 +434,6 @@ func _make_flash() -> void:
 	_hand_flash.omni_range = 1.5
 	_hand_flash.light_cull_mask = Model.VIEW_LAYER
 	_hand_flash.light_volumetric_fog_energy = 0.0
-	_hand_flash.position = Model.MUZZLE + Vector3(0, 0.08, -0.08)
 	add_child(_hand_flash)
 
 
@@ -348,7 +448,6 @@ func _make_sounds() -> void:
 		rev.wet = 0.16
 		AudioServer.add_bus_effect(bus, rev)
 	var streams := {
-		"shot": Synth.shot(),
 		"hit": Synth.clicks([0.0], 2300.0, 60.0, 0.45),
 		"head": Synth.clicks([0.0, 0.05], 3100.0, 38.0, 0.45),
 		"kill": Synth.clicks([0.0, 0.07, 0.14], 1500.0, 26.0, 0.5),
@@ -357,13 +456,15 @@ func _make_sounds() -> void:
 		"mag_in": Synth.clicks([0.0, 0.035], 620.0, 80.0, 0.6),
 		"slide": Synth.clicks([0.0, 0.045], 1250.0, 70.0, 0.6),
 	}
+	for row: Dictionary in Arsenal.LIST:
+		streams["shot_" + row.id] = Synth.shot(row.shot)
 	for key: String in streams:
 		var p := AudioStreamPlayer.new()
 		p.stream = streams[key]
 		# Сигнал попадания не должен тонуть в эхе выстрела.
 		p.bus = "Master" if key in ["hit", "head", "kill"] else "Guns"
 		p.max_polyphony = 6
-		p.volume_db = -5.0 if key == "shot" else -9.0
+		p.volume_db = -5.0 if key.begins_with("shot") else -9.0
 		add_child(p)
 		_sounds[key] = p
 

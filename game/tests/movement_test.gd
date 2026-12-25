@@ -359,6 +359,99 @@ func case_hands() -> void:
 	check("патронов 15", gun.ammo == 15)
 
 
+## Семь стволов: смена клавишами и колесом, темп, очереди, патроны, перезарядка, руки.
+func case_arsenal() -> void:
+	var gun: Node3D = p.weapon
+	var sk: Skeleton3D = gun._hands.skeleton
+	var left := sk.find_bone("hand_l")
+	place(Vector3(0, 0.05, 26))
+	p.yaw = PI
+	await ticks(30)
+	for i in gun.Arsenal.LIST.size():
+		var row: Dictionary = gun.Arsenal.LIST[i]
+		if i > 0:
+			press_key(KEY_1 + i)
+			gun.pull_trigger()
+			await ticks(10)
+			check("%s: при смене не стреляет" % row.name, gun.ammo == gun.mag_size)
+			await ticks(50)
+		check("%s в руках, патронов %d" % [row.name, gun.ammo], gun.spec == row and gun.ammo == row.mag and gun._model.visible)
+		# Кнопка зажата: автомат держит темп, пистолет стреляет один раз.
+		Input.action_press("fire")
+		gun.trigger_held = true
+		gun.pull_trigger()
+		var n := 0
+		await ticks(60)
+		n = row.mag - gun.ammo
+		var want: float = minf(0.5 / row.interval, row.mag) if row.auto else 1.0
+		check("%s: за полсекунды %d, ждали %.1f" % [row.name, n, want], absf(n - want) <= 1.3)
+		Input.action_release("fire")
+		await ticks(30)
+		var after: int = gun.ammo
+		await ticks(30)
+		check("%s: отпустил, молчит" % row.name, gun.ammo == after)
+		while gun.ammo > 0:
+			gun.pull_trigger()
+			await ticks(1)
+		await ticks(40)
+		gun.start_reload()
+		var jump := 0.0
+		var last := sk.get_bone_global_pose(left).origin
+		var steps := 0
+		var pulled := 0.0
+		while gun.reloading and steps < 600:
+			await ticks(1)
+			steps += 1
+			var now := sk.get_bone_global_pose(left).origin
+			jump = maxf(jump, now.distance_to(last))
+			last = now
+			if gun._phase() > 0.9:
+				pulled = maxf(pulled, gun._model.slide.position.z)
+		check("%s: перезарядка %.2f с, рука %.0f мм за шаг" % [row.name, steps / 120.0, jump * 1000.0], absf(steps / 120.0 - row.reload) < 0.04 and jump < 0.05)
+		check("%s: затвор взведён и закрыт" % row.name, pulled > 0.02 and gun._model.slide.position.z < 0.001 and gun.ammo == row.mag)
+	# Патроны в отложенном стволе помнятся, перезарядка при смене сбрасывается.
+	gun.pull_trigger()
+	await ticks(20)
+	gun.start_reload()
+	await ticks(20)
+	wheel(MOUSE_BUTTON_WHEEL_DOWN)
+	await ticks(60)
+	check("колесо вниз: по кругу к Беретте", gun.index == 0 and not gun.reloading)
+	wheel(MOUSE_BUTTON_WHEEL_UP)
+	await ticks(60)
+	check("вернулся М-4, патронов %d" % gun.ammo, gun.index == 6 and gun.ammo == 29)
+	for k: Key in [KEY_2, KEY_5, KEY_3, KEY_6]: # быстро перебираем
+		press_key(k)
+		await ticks(7)
+	await ticks(60)
+	var shown := 0
+	for m in gun._models:
+		shown += int(m.visible)
+	check("после быстрого перебора в руках %s, видно стволов: %d" % [gun.spec.name, shown], gun.index == 5 and shown == 1)
+	p.respawn()
+	press_key(KEY_7)
+	await ticks(60)
+	check("после смерти патроны полные", gun.ammo == 30)
+	p.mouse_look = false
+	press_key(KEY_1)
+	await ticks(60)
+	check("при открытом меню ствол не меняется", gun.index == 6)
+
+
+func press_key(k: Key) -> void:
+	var ev := InputEventKey.new()
+	ev.physical_keycode = k
+	ev.pressed = true
+	p.weapon._unhandled_input(ev)
+
+
+func wheel(b: MouseButton) -> void:
+	var ev := InputEventMouseButton.new()
+	ev.button_index = b
+	ev.pressed = true
+	p.weapon._unhandled_input(ev)
+
+
 func aim_and_fire(at: Vector3) -> void:
 	await ticks(60)
 	var to: Vector3 = at - (p.global_position + Vector3.UP * p.eye_height())

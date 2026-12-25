@@ -7,7 +7,7 @@ signal respawned
 signal killed(by: Node3D) ## в матче: кто убил
 
 const Step = preload("res://core/step.gd")
-const Pistol = preload("res://weapons/pistol.gd")
+const Gun = preload("res://weapons/gun.gd")
 const EYE_HEIGHT := 1.6
 const CROUCH_EYE := 1.0
 const CROUCH_HEIGHT := 1.15
@@ -29,7 +29,7 @@ var peak_speed := 0.0
 var health := MAX_HEALTH
 var dead := false
 var camera: Camera3D
-var weapon: Pistol
+var weapon: Gun
 var recoil := Vector2.ZERO # подброс прицела от стрельбы: вверх и вбок, сам возвращается
 
 var spawn_picker := Callable() # в матче: откуда выходить после смерти
@@ -74,7 +74,7 @@ func _ready() -> void:
 	camera.near = 0.03
 	add_child(camera)
 	camera.make_current()
-	weapon = Pistol.new()
+	weapon = Gun.new()
 	weapon.player = self
 	camera.add_child(weapon)
 

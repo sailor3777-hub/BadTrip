@@ -5,25 +5,33 @@ const RATE := 44100
 
 
 ## Выстрел: резкий щелчок, шум с уходящими верхами и низкий удар.
-static func shot() -> AudioStreamWAV:
+## p меняет характер: bright яркость, low низ, body и tail длина грохота, thump толчок, drive напор.
+static func shot(p := {}) -> AudioStreamWAV:
 	var rng := RandomNumberGenerator.new()
-	rng.seed = 92
+	rng.seed = p.get("seed", 92)
+	var bright: float = p.get("bright", 0.75)
+	var base: float = p.get("low", 46.0)
+	var sweep_hz: float = p.get("sweep", 190.0)
+	var body_k: float = p.get("body", 26.0)
+	var tail: float = p.get("tail", 8.0)
+	var thump_k: float = p.get("thump", 17.0)
+	var drive: float = p.get("drive", 1.8)
 	var out := PackedFloat32Array()
-	out.resize(int(RATE * 0.55))
+	out.resize(int(RATE * float(p.get("len", 0.55))))
 	var low := 0.0
 	var low2 := 0.0
 	var phase := 0.0
 	for i in out.size():
 		var t := float(i) / RATE
 		var noise := rng.randf_range(-1.0, 1.0)
-		var k := 0.04 + 0.75 * exp(-t * 38.0)
+		var k := 0.04 + bright * exp(-t * 38.0)
 		low += (noise - low) * k
 		low2 += (low - low2) * minf(k * 1.6, 1.0)
-		phase += TAU * (46.0 + 190.0 * exp(-t * 30.0)) / RATE
-		var body := low2 * (2.2 * exp(-t * 26.0) + 0.55 * exp(-t * 8.0))
-		var thump := sin(phase) * 1.1 * exp(-t * 17.0)
+		phase += TAU * (base + sweep_hz * exp(-t * 30.0)) / RATE
+		var body := low2 * (2.2 * exp(-t * body_k) + 0.55 * exp(-t * tail))
+		var thump := sin(phase) * 1.1 * exp(-t * thump_k)
 		var crack := noise * exp(-t * 700.0)
-		out[i] = tanh((body + thump + crack) * 1.8) * 0.9
+		out[i] = tanh((body + thump + crack) * drive) * 0.9
 	return _wav(out)
 
 

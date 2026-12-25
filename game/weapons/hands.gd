@@ -3,7 +3,7 @@ extends Node3D
 ## Поза пальцев: на каждый палец [сгиб 1, сгиб 2, сгиб 3, разворот вбок]. Подбирает их tools/fit_hands.gd.
 
 const MODEL := preload("res://weapons/model/hands.scn")
-const Beretta = preload("res://weapons/beretta_model.gd")
+const GunModel = preload("res://weapons/gun_model.gd")
 const FINGERS := ["thumb", "index", "middle", "ring", "pinky"]
 const SIZE := 0.88 # кисть манекена крупнее человеческой, до спуска не подогнать
 const FOREARM := 0.2726 * SIZE
@@ -20,12 +20,12 @@ func _init() -> void:
 	add_child(scene)
 	skeleton = scene.get_node("Skeleton3D")
 	mesh = skeleton.get_node("Mesh")
-	mesh.layers = Beretta.VIEW_LAYER
+	mesh.layers = GunModel.VIEW_LAYER
 	mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	for i in 3:
 		var m := ShaderMaterial.new()
 		m.shader = preload("res://weapons/glove.gdshader")
-		m.set_shader_parameter("fov_override", Beretta.VIEW_FOV)
+		m.set_shader_parameter("fov_override", GunModel.VIEW_FOV)
 		m.set_shader_parameter("part", i)
 		mesh.set_surface_override_material(i, m)
 	mesh.custom_aabb = AABB(Vector3.ONE * -2.0, Vector3.ONE * 4.0)
