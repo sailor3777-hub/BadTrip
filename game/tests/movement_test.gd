@@ -311,6 +311,54 @@ func case_pistol() -> void:
 	check("при открытом меню не стреляет", gun.ammo == 15)
 
 
+## Руки не отстают от пистолета, новый магазин приносит левая ладонь.
+func case_hands() -> void:
+	var gun: Node3D = p.weapon
+	var hands: Node3D = gun._hands
+	var sk: Skeleton3D = hands.skeleton
+	var left := sk.find_bone("hand_l")
+	place(Vector3(0, 0.05, 26))
+	await ticks(30)
+	# Рамка сплошная: луч сбоку упирается в неё над рукоятью, у хвостовика и под стволом.
+	var gaps := 0
+	for at: Vector2 in [Vector2(-45, -30), Vector2(-70, -25), Vector2(-20, -20), Vector2(60, -20)]:
+		var found := false
+		for part in gun._model.get_children():
+			if part is MeshInstance3D and part.mesh is ArrayMesh:
+				var tri: TriangleMesh = part.mesh.generate_triangle_mesh()
+				if not tri.intersect_ray(part.transform.affine_inverse() * Vector3(-0.0135, at.y * 0.001, -at.x * 0.001), Vector3.RIGHT).is_empty():
+					found = true
+		gaps += 0 if found else 1
+	check("дыр в рамке: %d" % gaps, gaps == 0)
+	var hold_l := sk.get_bone_global_pose(left).origin
+	var trigger_at: Vector3 = gun._model.trigger.position + Vector3(0, -0.018, 0)
+	var j: PackedVector3Array = hands.joints("r", "index")
+	var tip := j[3]
+	var pad := Geometry3D.get_closest_point_to_segment(trigger_at, j[2], j[3]) # толщина пальца 8 мм, спуска 2 мм
+	check("подушечка пальца на спуске: %.0f мм" % (pad.distance_to(trigger_at) * 1000.0), pad.distance_to(trigger_at) < 0.014)
+	gun.pull_trigger()
+	await ticks(3)
+	check("палец нажал: %.1f мм" % (hands.joints("r", "index")[3].distance_to(tip) * 1000.0), hands.joints("r", "index")[3].distance_to(tip) > 0.0005)
+	await ticks(40)
+	gun.start_reload()
+	var worst := 0.0
+	var jump := 0.0
+	var last := sk.get_bone_global_pose(left).origin
+	while gun.reloading:
+		await ticks(1)
+		var now := sk.get_bone_global_pose(left).origin
+		jump = maxf(jump, now.distance_to(last))
+		last = now
+		if gun._reload_t > 0.52 and gun._reload_t < 0.72:
+			var base: Vector3 = gun._model.mag.position + Vector3(0, -0.125, 0.071)
+			worst = maxf(worst, absf((now - base).length() - 0.074))
+	check("магазин в ладони, расхождение %.1f мм" % (worst * 1000.0), worst < 0.012)
+	check("рука не прыгает: %.0f мм за шаг" % (jump * 1000.0), jump < 0.05)
+	await ticks(10)
+	check("рука вернулась на рукоять", sk.get_bone_global_pose(left).origin.distance_to(hold_l) < 0.001)
+	check("патронов 15", gun.ammo == 15)
+
+
 func aim_and_fire(at: Vector3) -> void:
 	await ticks(60)
 	var to: Vector3 = at - (p.global_position + Vector3.UP * p.eye_height())

@@ -6,6 +6,8 @@ signal target_hit(kind: String) ## "hit", "head" или "kill"
 signal fired
 
 const Model = preload("res://weapons/beretta_model.gd")
+const Hands = preload("res://weapons/hands.gd")
+const Grip = preload("res://weapons/grip.gd")
 const Fx = preload("res://weapons/bullet_fx.gd")
 const Synth = preload("res://core/synth.gd")
 
@@ -15,7 +17,7 @@ const CLICK_BUFFER := 0.12 # щелчок чуть раньше срока не 
 const RANGE := 300.0
 const DAMAGE := 25.0
 const RELOAD_TIME := 1.45
-const HOLD := Vector3(0.068, -0.066, -0.27)
+const HOLD := Vector3(0.082, -0.088, -0.36)
 
 var player: CharacterBody3D
 var ammo := MAG_SIZE
@@ -23,6 +25,7 @@ var reloading := false
 var fx: Fx
 
 var _model: Model
+var _hands: Hands
 var _cooldown := 0.0
 var _click := 0.0
 var _since_shot := 9.0
@@ -39,17 +42,23 @@ var _last_look := Vector2.ZERO
 var _fall := 0.0
 var _flash: MeshInstance3D
 var _flash_light: OmniLight3D
+var _hand_flash: OmniLight3D # отдельный слабый отсвет на руках
 var _sounds := {}
 
 
 func _ready() -> void:
 	_model = Model.new()
 	add_child(_model)
+	_hands = Hands.new()
+	add_child(_hands)
+	for s: String in ["r", "l"]:
+		_hands.place(s, Grip.hand(s), Grip.ELBOW[s])
+		_hands.pose(s, Grip.CURLS[s])
 	fx = Fx.new()
 	player.get_parent().add_child.call_deferred(fx)
-	_add_view_light(Vector3(-0.45, 0.35, 0.2), Color(1.0, 0.95, 0.88), 3.2)
-	_add_view_light(Vector3(0.05, 0.6, -0.55), Color(0.75, 0.8, 1.0), 3.0)
-	_add_view_light(Vector3(0.5, 0.1, -0.5), Color(0.3, 0.95, 1.0), 0.8)
+	_add_view_light(Vector3(-1.1, 1.2, 0.5), Color(1.0, 0.95, 0.88), 1.7)
+	_add_view_light(Vector3(0.2, 1.4, -1.3), Color(0.72, 0.75, 1.0), 1.7)
+	_add_view_light(Vector3(1.3, -0.1, -0.8), Color(0.3, 0.95, 1.0), 1.1)
 	_make_flash()
 	_make_sounds()
 
@@ -85,6 +94,7 @@ func _process(delta: float) -> void:
 	visible = not player.dead
 	if player.dead:
 		_flash_light.light_energy = 0.0
+		_hand_flash.light_energy = 0.0
 		return
 	_cooldown -= delta
 	_since_shot += delta
@@ -177,6 +187,7 @@ func _animate(delta: float) -> void:
 	_model.trigger.rotation.x = -0.3 * clampf(1.0 - _since_shot / 0.12, 0.0, 1.0)
 	_flash.visible = _since_shot < 0.035
 	_flash_light.light_energy = 5.0 * clampf(1.0 - _since_shot / 0.06, 0.0, 1.0)
+	_hand_flash.light_energy = _flash_light.light_energy * 0.12
 
 	_kick *= exp(-13.0 * delta)
 	var pos := HOLD + Vector3(0, 0.006, 0.038) * _kick
@@ -203,15 +214,59 @@ func _animate(delta: float) -> void:
 		var t := _reload_t
 		var tilt := smoothstep(0.0, 0.2, t) * (1.0 - smoothstep(1.12, RELOAD_TIME, t))
 		var bump := maxf(1.0 - absf(t - 0.78) / 0.09, 0.0)
-		pos += Vector3(-0.02, 0.045 + bump * 0.012, 0.0) * tilt
+		pos += Vector3(-0.055, 0.095 + bump * 0.012, -0.02) * tilt
 		rot += Vector3(0.32, 0.25, -0.5) * tilt
 		if t > 0.16 and t < 0.74:
 			var drop := (t - 0.16) / 0.16
-			var rise := clampf((t - 0.5) / 0.24, 0.0, 1.0)
-			_model.mag.position = Model.MAG_AXIS * (drop * drop * 0.16 if t < 0.42 else (1.0 - rise) * 0.2)
-			_model.mag.visible = t < 0.36 or t > 0.5
+			var rise := clampf((t - 0.42) / 0.32, 0.0, 1.0)
+			# Старый падает сам, новый приносит левая рука: сбоку снизу, под конец ровно вдоль рукояти.
+			_model.mag.position = Model.MAG_AXIS * (drop * drop * 0.16) if t < 0.42 else _mag_path(rise)
+			_model.mag.visible = t < 0.36 or t > 0.42
 	position = pos
 	rotation = rot
+	_move_hands()
+
+
+func _mag_path(k: float) -> Vector3:
+	var far := pow(1.0 - smoothstep(0.0, 0.75, k), 1.5)
+	return Model.MAG_AXIS * (1.0 - k) * 0.12 + Vector3(-0.13, -0.17, 0.08) * far
+
+
+## Палец жмёт на спуск, левая рука меняет магазин.
+func _move_hands() -> void:
+	var pull := clampf(1.0 - _since_shot / 0.12, 0.0, 1.0)
+	var index: Array = Grip.CURLS.r.index.duplicate()
+	index[1] += 0.16 * pull
+	index[2] += 0.12 * pull
+	_hands.bend("r", "index", index)
+	var thumb: Array = Grip.CURLS.r.thumb.duplicate()
+	var t := _reload_t if reloading else 9.0
+	var press := maxf(1.0 - absf(t - 0.12) / 0.1, 0.0) + maxf(1.0 - absf(t - 1.12) / 0.12, 0.0)
+	thumb[1] += 0.35 * press # кнопка магазина, потом затвор
+	_hands.bend("r", "thumb", thumb)
+
+	var home := Grip.hand("l")
+	var low := Transform3D(Grip.under_mag(Vector3.ZERO).basis, Grip.BELT)
+	var at := home
+	var open := 0.0 # 0 обычный хват, 1 ладонь под магазином
+	if t < 0.42:
+		open = smoothstep(0.0, 0.2, t)
+		at = home.interpolate_with(low, smoothstep(0.04, 0.36, t))
+	elif t < 0.86:
+		open = 1.0
+		var carry := Grip.under_mag(_model.mag.position + Vector3(0, 0.01, 0) * maxf(1.0 - absf(t - 0.78) / 0.09, 0.0))
+		at = low.interpolate_with(carry, smoothstep(0.42, 0.5, t))
+	elif t < RELOAD_TIME:
+		var back := smoothstep(0.86, 1.2, t)
+		open = 1.0 - smoothstep(0.95, 1.25, t)
+		at = Grip.under_mag(Vector3.ZERO).interpolate_with(home, back)
+		at.origin += Vector3(-0.055, -0.02, 0.0) * sin(back * PI) # обойти рукоять, а не сквозь неё
+	_hands.place("l", at, Grip.ELBOW.l)
+	for f: String in Hands.FINGERS:
+		var curl := []
+		for k in 4:
+			curl.append(lerpf(Grip.CURLS.l[f][k], Grip.PALM_CURLS[f][k], open))
+		_hands.bend("l", f, curl)
 
 
 ## Точка модели в мире. Оружие рисуется со своей перспективой,
@@ -230,7 +285,8 @@ func _add_view_light(pos: Vector3, color: Color, energy: float) -> void:
 	l.position = pos
 	l.light_color = color
 	l.light_energy = energy
-	l.omni_range = 2.0
+	l.light_specular = 0.4
+	l.omni_range = 5.0 # далеко, чтобы перчатки у самой камеры не пересвечивало
 	l.light_cull_mask = Model.VIEW_LAYER
 	l.light_volumetric_fog_energy = 0.0
 	player.camera.add_child.call_deferred(l)
@@ -269,7 +325,16 @@ func _make_flash() -> void:
 	_flash_light.light_color = Color(1.0, 0.7, 0.35)
 	_flash_light.light_energy = 0.0
 	_flash_light.omni_range = 9.0
+	_flash_light.light_cull_mask = 0xFFFFF & ~Model.VIEW_LAYER
 	add_child(_flash_light)
+	_hand_flash = OmniLight3D.new()
+	_hand_flash.light_color = Color(1.0, 0.7, 0.35)
+	_hand_flash.light_energy = 0.0
+	_hand_flash.omni_range = 1.5
+	_hand_flash.light_cull_mask = Model.VIEW_LAYER
+	_hand_flash.light_volumetric_fog_energy = 0.0
+	_hand_flash.position = Model.MUZZLE + Vector3(0, 0.08, -0.08)
+	add_child(_hand_flash)
 
 
 func _make_sounds() -> void:

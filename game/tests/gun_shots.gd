@@ -26,10 +26,13 @@ func _ready() -> void:
 	r.physical_keycode = KEY_R
 	r.pressed = true
 	Input.parse_input_event(r)
-	await wait(0.3)
+	await wait(0.05)
 	print("перезарядка по R: ", gun.reloading)
-	await shot(out + "/gun_reload.png")
-	await wait(1.5)
+	for at: float in [0.14, 0.28, 0.46, 0.56, 0.66, 0.76, 0.95, 1.1, 1.25]: # кадры в точные моменты
+		while gun.reloading and gun._reload_t < at:
+			await get_tree().process_frame
+		await shot(out + "/reload_%.2f.png" % at)
+	await wait(1.0)
 	print("после перезарядки: ", gun.ammo)
 	# Модель сбоку, чтобы оценить форму.
 	gun.set_process(false)
