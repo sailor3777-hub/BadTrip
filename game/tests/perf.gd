@@ -23,6 +23,10 @@ func _ready() -> void:
 	var vp := get_viewport().get_viewport_rid()
 	RenderingServer.viewport_set_measure_render_time(vp, true)
 	await get_tree().create_timer(3.0 if args.is_empty() else 12.0).timeout
+	if args.size() > 3: # четвёртый: смотреть в прицел
+		main.get_node("Player").weapon.cycle_scope()
+		await get_tree().create_timer(0.5).timeout
+		print("в прицеле: ", main.get_node("Player").weapon.in_scope)
 	var frames := 0
 	var gpu := 0.0
 	var worst := 0

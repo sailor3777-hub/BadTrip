@@ -359,7 +359,7 @@ func case_hands() -> void:
 	check("патронов 15", gun.ammo == 15)
 
 
-## Семь стволов: смена клавишами и колесом, темп, очереди, патроны, перезарядка, руки.
+## Все стволы: смена клавишами и колесом, темп, очереди, патроны, перезарядка, руки.
 func case_arsenal() -> void:
 	var gun: Node3D = p.weapon
 	var sk: Skeleton3D = gun._hands.skeleton
@@ -394,6 +394,8 @@ func case_arsenal() -> void:
 			gun.pull_trigger()
 			await ticks(1)
 		await ticks(40)
+		while gun._cooldown > 0.0:
+			await ticks(1)
 		gun.start_reload()
 		var jump := 0.0
 		var last := sk.get_bone_global_pose(left).origin
@@ -410,13 +412,17 @@ func case_arsenal() -> void:
 		check("%s: перезарядка %.2f с, рука %.0f мм за шаг" % [row.name, steps / 120.0, jump * 1000.0], absf(steps / 120.0 - row.reload) < 0.04 and jump < 0.05)
 		check("%s: затвор взведён и закрыт" % row.name, pulled > 0.02 and gun._model.slide.position.z < 0.001 and gun.ammo == row.mag)
 	# Патроны в отложенном стволе помнятся, перезарядка при смене сбрасывается.
+	press_key(KEY_7)
+	await ticks(60)
 	gun.pull_trigger()
 	await ticks(20)
 	gun.start_reload()
 	await ticks(20)
 	wheel(MOUSE_BUTTON_WHEEL_DOWN)
+	wheel(MOUSE_BUTTON_WHEEL_DOWN)
 	await ticks(60)
 	check("колесо вниз: по кругу к Беретте", gun.index == 0 and not gun.reloading)
+	wheel(MOUSE_BUTTON_WHEEL_UP)
 	wheel(MOUSE_BUTTON_WHEEL_UP)
 	await ticks(60)
 	check("вернулся М-4, патронов %d" % gun.ammo, gun.index == 6 and gun.ammo == 29)
@@ -436,6 +442,81 @@ func case_arsenal() -> void:
 	press_key(KEY_1)
 	await ticks(60)
 	check("при открытом меню ствол не меняется", gun.index == 6)
+
+
+## Снайперская винтовка: правая кнопка, приближение, точность, затвор, возврат прицела.
+func case_sniper() -> void:
+	var gun: Node3D = p.weapon
+	place(Vector3(0, 0.05, 26))
+	p.yaw = PI
+	await ticks(30)
+	right_click()
+	await ticks(30)
+	check("у Беретты прицела нет", gun.zoom == 1.0 and not gun.in_scope)
+	press_key(KEY_8)
+	await ticks(60)
+	var wide: float = p.camera.fov
+	var worst := 0.0
+	for i in 4: # от бедра пули летят мимо
+		gun.pull_trigger()
+		await ticks(5)
+		worst = maxf(worst, gun.fx.last_hit.distance_to(Vector3(0, 1.6, 32)))
+		await ticks(200)
+	check("от бедра разброс %.2f м на 6 м" % worst, worst > 0.05 and worst < 0.45)
+	right_click()
+	await ticks(40)
+	check("первое приближение: %.1f, обзор %.0f -> %.0f" % [gun.zoom, wide, p.camera.fov], gun.in_scope and absf(gun.zoom - 2.75) < 0.01 and p.camera.fov < wide * 0.6)
+	check("винтовка не закрывает прицел", not gun._model.visible and not gun._hands.visible)
+	var before: float = p.yaw
+	var move := InputEventMouseMotion.new()
+	move.screen_relative = Vector2(100, 0)
+	p._unhandled_input(move)
+	var turned := absf(wrapf(p.yaw - before, -PI, PI))
+	check("мышь в прицеле медленнее", absf(turned - deg_to_rad(0.022 * 100.0 * float(Tuning.values.sensitivity)) / 2.75) < 0.001)
+	p.yaw = PI
+	right_click()
+	await ticks(40)
+	check("второе приближение: %.1f" % gun.zoom, absf(gun.zoom - 7.0) < 0.05)
+	gun.ammo = 5
+	gun.pull_trigger()
+	await ticks(4)
+	check("в прицеле точно: %.1f мм" % (gun.fx.last_hit.distance_to(Vector3(0, 1.6, 32)) * 1000.0), gun.fx.last_hit.distance_to(Vector3(0, 1.6, 32)) < 0.01)
+	await ticks(60)
+	check("передёргивает затвор без прицела", not gun.in_scope and gun._bolt()[0] > 0.5)
+	gun.pull_trigger()
+	await ticks(10)
+	check("пока затвор открыт, не стреляет", gun.ammo == 4)
+	await ticks(110)
+	check("прицел вернулся сам", gun.in_scope and absf(gun.zoom - 7.0) < 0.05)
+	right_click()
+	await ticks(20)
+	check("третий щелчок убирает прицел", not gun.in_scope and gun.zoom == 1.0 and gun._model.visible)
+	right_click()
+	await ticks(30)
+	gun.start_reload()
+	await ticks(10)
+	check("при перезарядке прицел убран", gun.reloading and not gun.in_scope)
+	await ticks(340)
+	check("после перезарядки 5, прицел сам не лезет", gun.ammo == 5 and not gun.in_scope)
+	right_click()
+	await ticks(30)
+	press_key(KEY_1)
+	await ticks(60)
+	check("смена ствола убирает прицел", gun.index == 0 and gun.zoom == 1.0 and gun._model.visible and gun._hands.visible)
+	press_key(KEY_8)
+	await ticks(60)
+	right_click()
+	await ticks(30)
+	p.take_damage(1000.0, Vector3.ZERO)
+	await ticks(30)
+	check("смерть убирает прицел", not gun.in_scope and is_equal_approx(p.camera.fov, wide))
+
+
+func right_click() -> void:
+	var ev := InputEventMouseButton.new()
+	ev.button_index = MOUSE_BUTTON_RIGHT
+	ev.pressed = true
+	p.weapon._unhandled_input(ev)
 
 
 func press_key(k: Key) -> void:

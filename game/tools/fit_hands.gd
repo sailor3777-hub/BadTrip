@@ -26,7 +26,7 @@ func _initialize() -> void:
 	root.add_child(hands)
 	await process_frame
 	if "long" in OS.get_cmdline_user_args():
-		for id: String in ["mp5", "ak47", "m4"]:
+		for id: String in ["mp5", "ak47", "m4", "sniper"]:
 			var gun: Node3D = load("res://weapons/%s_model.gd" % id).new()
 			solids.clear()
 			for row: Array in gun.solids:

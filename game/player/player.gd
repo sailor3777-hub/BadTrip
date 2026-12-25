@@ -123,7 +123,7 @@ func _open_side() -> float:
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion and mouse_look:
-		var k := deg_to_rad(DEG_PER_COUNT * float(Tuning.values.sensitivity))
+		var k := deg_to_rad(DEG_PER_COUNT * float(Tuning.values.sensitivity)) / weapon.zoom # в прицеле мышь медленнее во столько же раз
 		yaw = wrapf(yaw - event.screen_relative.x * k, -PI, PI)
 		pitch = clampf(pitch - event.screen_relative.y * k, -1.55, 1.55)
 	elif event.is_action_pressed("respawn") and not spawn_picker.is_valid():
@@ -145,7 +145,7 @@ func _process(delta: float) -> void:
 		pos.y -= (eye_height() - 0.3) * fall
 		tumble = 1.1 * fall
 	camera.global_transform = Transform3D(Basis.from_euler(Vector3(clampf(pitch + recoil.x, -1.55, 1.55), yaw + recoil.y, _roll - lean_now * LEAN_ROLL / 0.6 + tumble)), pos)
-	camera.fov = Tuning.values.fov
+	camera.fov = rad_to_deg(2.0 * atan(tan(deg_to_rad(float(Tuning.values.fov)) * 0.5) / weapon.zoom))
 	recoil *= exp(-9.0 * delta)
 
 
@@ -343,3 +343,8 @@ func _register_actions() -> void:
 		var click := InputEventMouseButton.new()
 		click.button_index = MOUSE_BUTTON_LEFT
 		InputMap.action_add_event("fire", click)
+	if not InputMap.has_action("aim"):
+		InputMap.add_action("aim")
+		var right_click := InputEventMouseButton.new()
+		right_click.button_index = MOUSE_BUTTON_RIGHT
+		InputMap.action_add_event("aim", right_click)

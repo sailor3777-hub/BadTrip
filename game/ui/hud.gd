@@ -12,15 +12,21 @@ var _pain := 0.0
 var _title: Label
 var _ammo: Ammo
 var _rack: Rack
+var _scope: ColorRect
 
 
 func _ready() -> void:
+	_make_scope()
 	_make_blood()
 	var cross := Crosshair.new()
 	cross.set_anchors_preset(Control.PRESET_CENTER)
 	cross.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(cross)
 	get_node("../Player").weapon.target_hit.connect(cross.mark)
+	get_node("../Player").weapon.scoped.connect(func(on: bool) -> void:
+		_scope.visible = on
+		cross.queue_redraw())
+	get_node("../Player").weapon.switched.connect(func(_i: int) -> void: cross.queue_redraw())
 	var player := get_node("../Player")
 	var ouch := _sound(Synth.sweep(170.0, 60.0, 0.22, 0.45, 12.0, 0.9))
 	var good := _sound(Synth.sweep(420.0, 1050.0, 0.28, 0.0, 6.0, 0.5))
@@ -85,7 +91,7 @@ func _ready() -> void:
 	_rack.anchor_bottom = 1.0
 	_rack.offset_left = -302
 	_rack.offset_right = -32
-	_rack.offset_top = -402
+	_rack.offset_top = -434
 	_rack.offset_bottom = -150
 	add_child(_rack)
 	player.weapon.switched.connect(_rack.pop)
@@ -101,6 +107,48 @@ func _sound(stream: AudioStream) -> AudioStreamPlayer:
 	p.volume_db = -5.0
 	add_child(p)
 	return p
+
+
+## Вид в снайперский прицел: круг, тонкий крест и красная точка.
+func _make_scope() -> void:
+	var shader := Shader.new()
+	shader.code = """shader_type canvas_item;
+uniform vec2 size = vec2(1920.0, 1080.0);
+float line(float d, float w) { return 1.0 - smoothstep(w, w + 1.2, abs(d)); }
+void fragment() {
+	vec2 p = (UV - 0.5) * size;
+	float r = length(p);
+	float big = size.y * 0.47;
+	float near = size.y * 0.13;
+	// Тонкие линии у центра, толстые к краю.
+	float cross_line = max(line(p.x, r > near ? 2.6 : 0.6), line(p.y, r > near ? 2.6 : 0.6)) * step(7.0, r);
+	float step_px = size.y * 0.026;
+	float tick = 0.0;
+	if (r < near) {
+		tick = max(line(mod(p.x + step_px * 0.5, step_px) - step_px * 0.5, 0.6) * step(abs(p.y), 5.0),
+			line(mod(p.y + step_px * 0.5, step_px) - step_px * 0.5, 0.6) * step(abs(p.x), 5.0));
+	}
+	float ink = max(cross_line, tick * step(7.0, r));
+	vec3 col = mix(vec3(0.0), vec3(0.10, 0.94, 0.85) * 0.75, ink);
+	float shade = smoothstep(big * 0.72, big, r) * 0.85;
+	float a = max(ink * 0.85, shade);
+	float dot_red = 1.0 - smoothstep(2.0, 3.2, r);
+	col = mix(col, vec3(1.0, 0.12, 0.12), dot_red);
+	a = max(a, dot_red);
+	float outside = smoothstep(big - 1.0, big + 1.0, r);
+	float rim = exp(-pow((r - big) / 3.0, 2.0)); // фиолетовый блик по краю линзы
+	col = mix(col, vec3(0.0), outside) + vec3(0.45, 0.15, 1.0) * rim * 0.55;
+	COLOR = vec4(col, max(a, outside));
+}"""
+	var mat := ShaderMaterial.new()
+	mat.shader = shader
+	_scope = ColorRect.new()
+	_scope.material = mat
+	_scope.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_scope.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_scope.visible = false
+	_scope.resized.connect(func() -> void: mat.set_shader_parameter("size", _scope.size))
+	add_child(_scope)
 
 
 ## Красные края экрана при ранении.
@@ -174,6 +222,8 @@ class Crosshair extends Control:
 				var n := d.normalized()
 				draw_line(n * (near - 1.0), n * (far + 1.0), Color(0, 0, 0, c.a * 0.7), 5.0, true)
 				draw_line(n * near, n * far, c, 3.0, true)
+		if player.weapon.in_scope or player.weapon._want == 7: # у снайперки крест только в прицеле
+			return
 		for d: Vector2 in [Vector2.UP, Vector2.DOWN, Vector2.LEFT, Vector2.RIGHT]:
 			draw_line(d * 5, d * 13, Color(0, 0, 0, 0.7), 4.0)
 			draw_line(d * 6, d * 12, Color("19f0d8"), 2.0)
@@ -226,7 +276,7 @@ class Ammo extends "res://ui/carbon.gd".Plate:
 		var color: Color = Carbon.SCREEN_TEXT
 		if _left == 0:
 			color = Carbon.LED_RED
-		elif _left <= 5:
+		elif _left <= mini(5, _size / 3):
 			color = Carbon.WARN
 		var f := Carbon.digit_font()
 		draw_string(f, Vector2(scr.position.x + 12, 60), "%2d" % _left, HORIZONTAL_ALIGNMENT_LEFT, -1, 44, color)

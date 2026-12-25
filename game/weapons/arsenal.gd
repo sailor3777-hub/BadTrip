@@ -1,7 +1,8 @@
 extends RefCounted
-## Всё оружие игрока. Порядок в списке: клавиши 1–7.
+## Всё оружие игрока. Порядок в списке: клавиши 1–8.
 ## interval: секунд между выстрелами, bloom: прибавка разброса за выстрел и её предел (градусы),
 ## recoil: подброс вверх и вбок (градусы), reload: перезарядка в секундах,
+## zoom: приближения прицела по правой кнопке, hip: разброс без прицела, bolt: перезаряжать рукой после выстрела,
 ## hold: место на экране, shell: размер гильзы, shot: добавки к звуку.
 
 const PISTOL_HOLD := Vector3(0.082, -0.088, -0.36)
@@ -33,4 +34,9 @@ const LIST := [
 		"mag": 30, "interval": 0.08, "damage": 26.0, "spread": 0.08, "bloom": 0.47, "bloom_max": 2.0,
 		"recoil": Vector2(0.85, 0.3), "kick": 0.6, "reload": 2.1, "hold": Vector3(0.085, -0.112, -0.34), "shell": Vector3(0.95, 1.7, 0.95), "flash": 1.1,
 		"shot": {"seed": 4, "bright": 1.0, "low": 50.0, "sweep": 230.0, "body": 24.0, "tail": 7.0, "thump": 19.0, "drive": 2.1, "len": 0.55}},
+	{"id": "sniper", "name": "СНАЙПЕРКА", "model": preload("res://weapons/sniper_model.gd"), "auto": false, "holds_open": false,
+		"zoom": [2.75, 7.0], "hip": 3.5, "bolt": true,
+		"mag": 5, "interval": 1.25, "damage": 125.0, "spread": 0.0, "bloom": 0.0, "bloom_max": 0.0,
+		"recoil": Vector2(4.2, 0.6), "kick": 1.9, "reload": 2.6, "hold": Vector3(0.090, -0.122, -0.36), "shell": Vector3(1.3, 2.2, 1.3), "flash": 1.7,
+		"shot": {"seed": 338, "bright": 0.9, "low": 30.0, "sweep": 140.0, "body": 14.0, "tail": 3.8, "thump": 9.0, "drive": 3.0, "len": 1.1}},
 ]
