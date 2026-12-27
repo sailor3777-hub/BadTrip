@@ -9,3 +9,5 @@
 /game/server.cfg
 # готовый архив для второго компьютера
 /BadTrip.zip
+# исходники Rocketbox тяжёлые, игре нужны только готовые .scn и текстуры
+/art_source/rocketbox/*/

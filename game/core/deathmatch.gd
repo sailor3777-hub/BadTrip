@@ -12,8 +12,8 @@ const RESPAWN := 3.0
 # имя, цвет, внешность
 const NAMES := [
 	["РУБИН", Color(1.0, 0.08, 0.06), Body.Kind.GUNNER], ["ОПТИМУС", Color(0.1, 1.0, 0.25), Body.Kind.OPTIMUS], ["СПЕЦНАЗ", Color(0.6, 0.15, 1.0), Body.Kind.SPETSNAZ],
-	["САПФИР", Color(0.1, 0.3, 1.0), Body.Kind.GUNNER], ["ОПТИМУС 2", Color(1.0, 0.6, 0.0), Body.Kind.OPTIMUS], ["СПЕЦНАЗ 2", Color(1.0, 0.25, 0.6), Body.Kind.SPETSNAZ],
-	["ЛАЙМ", Color(0.7, 1.0, 0.0), Body.Kind.GUNNER], ["СПЕЦНАЗ 3", Color(0.85, 0.9, 1.0), Body.Kind.SPETSNAZ],
+	["САПФИР", Color(0.1, 0.3, 1.0), Body.Kind.KIBORG_BLACK], ["КОВБОЙША", Color(1.0, 0.6, 0.0), Body.Kind.COWGIRL], ["БЕЛАЯ", Color(1.0, 0.25, 0.6), Body.Kind.KIBORG_WHITE],
+	["ЛАЙМ", Color(0.7, 1.0, 0.0), Body.Kind.GUNNER], ["ОПТИМУС 2", Color(0.85, 0.9, 1.0), Body.Kind.OPTIMUS],
 ]
 const MORE_SPAWNS: Array[Vector3] = [Vector3(0, 0.05, 26), Vector3(-8, 0.05, 29), Vector3(0, 0.05, -1), Vector3(-10, 0.05, 1)]
 

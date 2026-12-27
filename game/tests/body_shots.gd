@@ -1,5 +1,5 @@
 extends Node
-## Снимки врага крупным планом: стойка, прицел, бег, стрейф, попадание, падение. После папки можно добавить optimus или spetsnaz.
+## Снимки врага крупным планом: стойка, прицел, бег, стрейф, попадание, падение. После папки можно добавить optimus, spetsnaz, kiborg_black, kiborg_white или cowgirl.
 
 var main: Node
 var p: CharacterBody3D
@@ -22,7 +22,7 @@ func _ready() -> void:
 	add_child(cam)
 	cam.fov = 40.0
 	cam.make_current()
-	g = main.get_node("Director").spawn_at(Vector3(0, 0.05, 17), maxi(["", "optimus", "spetsnaz"].find(OS.get_cmdline_user_args()[-1]), 0))
+	g = main.get_node("Director").spawn_at(Vector3(0, 0.05, 17), maxi(["", "optimus", "spetsnaz", "kiborg_black", "kiborg_white", "cowgirl"].find(OS.get_cmdline_user_args()[-1]), 0))
 	g._yaw = PI
 	g._wait = 999.0
 	g.set_physics_process(false)
@@ -34,12 +34,22 @@ func _ready() -> void:
 		await act(shot_row[1], shot_row[2], 100)
 		await shot(shot_row[0])
 	await act(Vector3.ZERO, true, 100)
-	for view: Array in [["front", Vector3(0.02, 0.05, 1), 3.2, 0.95], ["rear", Vector3(-0.5, 0.2, -1), 3.2, 0.95], ["face", Vector3(0.5, 0.05, 1), 1.3, 1.5], ["grip", Vector3(-1, 0.1, 0.35), 0.9, 1.42]]:
+	for view: Array in [["front", Vector3(0.02, 0.05, 1), 3.2, 0.95], ["rear", Vector3(-0.5, 0.2, -1), 3.2, 0.95], ["face", Vector3(0.5, 0.05, 1), 1.3, 1.5], ["grip", Vector3(-1, 0.1, 0.35), 0.9, 1.42],
+			["side", Vector3(1, 0.05, 0.05), 3.2, 0.95], ["back_full", Vector3(0.02, 0.05, -1), 3.2, 0.95], ["head", Vector3(0.05, 0.02, 1), 0.85, 1.68], ["head_side", Vector3(-1, 0.02, 0.35), 0.95, 1.68]]:
 		var at := g.global_position + Vector3(0, view[3], 0.4 if view[0] == "grip" else 0.0)
 		cam.global_position = at + (view[1] as Vector3).normalized() * float(view[2])
 		cam.look_at(at)
 		await wait(0.05)
 		await shot(view[0])
+	# Спокойная стойка: лицо и фигура без пистолета перед ними.
+	await act(Vector3.ZERO, false, 100)
+	for view: Array in [["calm_front", Vector3(0.02, 0.05, 1), 3.2, 0.95], ["calm_face", Vector3(0.25, 0.0, 1), 0.85, 1.68], ["calm_side", Vector3(1, 0.05, 0.1), 3.2, 0.95]]:
+		var to := g.global_position + Vector3(0, view[3], 0)
+		cam.global_position = to + (view[1] as Vector3).normalized() * float(view[2])
+		cam.look_at(to)
+		await wait(0.05)
+		await shot(view[0])
+	await act(Vector3.ZERO, true, 100)
 	g._body.flinch("chest", Vector3(0, 0, -1))
 	await act(Vector3.ZERO, true, 6)
 	await shot("flinch")

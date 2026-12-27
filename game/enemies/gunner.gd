@@ -20,11 +20,15 @@ const Bolt = preload("res://enemies/bolt.gd")
 const BODY_LAYER := 8 # тело толкается с игроком, но пули его не видят
 
 # По Body.Kind. roam: в deathmatch не гуляет, а рыщет. Оптимус крепче и точнее, зато медленнее и стреляет реже.
-# Спецназовец быстрее всех и бьёт длинной очередью.
+# Спецназовец быстрый и бьёт длинной очередью. Чёрный киборг самый быстрый, но хрупкий, белый крепче и спокойнее.
+# Ковбойша стреляет реже (pause растягивает паузы между очередями), зато точнее всех.
 const SPECS := [
 	{health = 120.0, run = 5.5, fight = 3.8, walk = 1.8, roam = 4.6, burst = 3, spread = 1.2, voice = 1.0},
 	{health = 160.0, run = 4.7, fight = 3.0, walk = 1.5, roam = 4.0, burst = 2, spread = 0.7, voice = 0.8},
 	{health = 130.0, run = 5.8, fight = 4.2, walk = 1.8, roam = 4.9, burst = 4, spread = 1.1, voice = 0.62},
+	{health = 100.0, run = 6.0, fight = 4.4, walk = 1.9, roam = 5.1, burst = 3, spread = 0.8, voice = 1.5},
+	{health = 145.0, run = 5.1, fight = 3.3, walk = 1.6, roam = 4.3, burst = 3, spread = 0.9, voice = 1.35},
+	{health = 115.0, run = 5.4, fight = 3.6, walk = 1.8, roam = 4.5, burst = 2, spread = 0.5, voice = 1.65, pause = 1.35},
 ]
 const GRAVITY := 25.0
 const EYE := 1.7
@@ -322,7 +326,7 @@ func _update_gun(delta: float) -> void:
 			_burst -= 1
 			_shoot()
 			if _burst == 0:
-				_next_burst = randf_range(1.1, 1.9)
+				_next_burst = randf_range(1.1, 1.9) * _spec.get("pause", 1.0)
 	elif _wind > 0.0:
 		_wind -= delta
 		if _wind <= 0.0:

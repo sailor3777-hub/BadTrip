@@ -3,13 +3,17 @@ extends Node3D
 ## Мозги живут в gunner.gd, сюда приходят только скорость, поворот и точка прицеливания.
 
 const Kit = preload("res://weapons/mesh_kit.gd")
-enum Kind { GUNNER, OPTIMUS, SPETSNAZ }
-const MODELS := [preload("res://enemies/model/gunner.scn"), preload("res://enemies/model/optimus.scn"), preload("res://enemies/model/spetsnaz.scn")]
+enum Kind { GUNNER, OPTIMUS, SPETSNAZ, KIBORG_BLACK, KIBORG_WHITE, COWGIRL }
+const MODELS := [preload("res://enemies/model/gunner.scn"), preload("res://enemies/model/optimus.scn"), preload("res://enemies/model/spetsnaz.scn"),
+	preload("res://enemies/model/kiborg.scn"), preload("res://enemies/model/kiborg.scn"), preload("res://enemies/model/cowgirl.scn")]
 # Имя и вид для окна «ПЕРСОНАЖ», по порядку Kind. Новому бойцу нужны строка здесь и модель выше.
 const LOOKS := [
 	["СТРЕЛОК", "Тёмный костюм с сиреневой бронёй, в стыках тлеют огни."],
 	["ОПТИМУС", "Белый робот с чёрным стеклянным лицом."],
 	["СПЕЦНАЗОВЕЦ", "Весь в чёрном: балаклава, шлем, бронежилет с подсумками."],
+	["КИБОРГ", "Девушка-машина в чёрном: горящий глаз, суставы, светящиеся швы."],
+	["КИБОРГ БЕЛАЯ", "Та же машина в белом костюме, волосы светлые."],
+	["КОВБОЙША", "Клетчатая рубашка, джинсы, сапоги и шляпа."],
 ]
 const SKIN := preload("res://enemies/gunner_skin.gdshader")
 
@@ -114,17 +118,23 @@ func setup(owner_body: Node3D, yaw: float) -> void:
 	add_child(scene)
 	skeleton = scene.get_node("Skeleton3D")
 	_mesh = skeleton.get_node("Body")
-	if not _mats.has(kind):
+	# У девушек свои картинки и материалы лежат в самой модели. Киборгов две раскраски на одну модель.
+	var own := kind == Kind.COWGIRL
+	if not own and not _mats.has(kind):
 		_mats[kind] = []
-		for i in 3:
-			var m := ShaderMaterial.new()
-			m.shader = SKIN
-			m.set_shader_parameter("part", i)
-			m.set_shader_parameter("optimus", kind == Kind.OPTIMUS)
-			m.set_shader_parameter("spetsnaz", kind == Kind.SPETSNAZ)
+		for i in (_mesh.mesh.get_surface_count() if kind >= Kind.KIBORG_BLACK else 3):
+			var m: ShaderMaterial
+			if kind >= Kind.KIBORG_BLACK:
+				m = _mesh.mesh.surface_get_material(i).duplicate()
+			else:
+				m = ShaderMaterial.new()
+				m.shader = SKIN
+				m.set_shader_parameter("part", i)
+			m.set_shader_parameter("look", kind)
 			_mats[kind].append(m)
-	for i in 3:
-		_mesh.set_surface_override_material(i, _mats[kind][i])
+	if not own:
+		for i in _mats[kind].size():
+			_mesh.set_surface_override_material(i, _mats[kind][i])
 	for i in skeleton.get_bone_count():
 		_bones[skeleton.get_bone_name(i)] = i
 	var grip: Dictionary = scene.get_meta("grip")
@@ -622,7 +632,7 @@ func _build_gun() -> void:
 	for pair: Array in _gun_parts:
 		var mi := MeshInstance3D.new()
 		mi.mesh = pair[0]
-		mi.material_override = _gun_material(pair[1], kind == Kind.SPETSNAZ)
+		mi.material_override = _gun_material(pair[1], kind if kind >= Kind.SPETSNAZ else Kind.GUNNER)
 		gun.add_child(mi)
 		_gun_meshes.append(mi)
 	_tip.position = Vector3(0, 0.05, -0.215)
@@ -637,13 +647,14 @@ func _build_gun() -> void:
 static var _gun_mats := {}
 
 
-static func _gun_material(glowing: bool, spetsnaz: bool) -> ShaderMaterial:
-	var key := Vector2i(int(glowing), int(spetsnaz))
+## look: чей контур по краю, у стрелка и Оптимуса он общий.
+static func _gun_material(glowing: bool, look: int) -> ShaderMaterial:
+	var key := Vector2i(int(glowing), look)
 	if not _gun_mats.has(key):
 		var m := ShaderMaterial.new()
 		m.shader = SKIN
 		m.set_shader_parameter("part", 3 if glowing else 4)
-		m.set_shader_parameter("spetsnaz", spetsnaz) # у него холодный контур
+		m.set_shader_parameter("look", look)
 		_gun_mats[key] = m
 	return _gun_mats[key]
 

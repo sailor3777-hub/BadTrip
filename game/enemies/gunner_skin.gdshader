@@ -4,8 +4,9 @@ shader_type spatial;
 uniform int part = 0; // 0 костюм, 1 суставы, 2 пластины, 3 свет на оружии, 4 оружие
 uniform vec3 paint : source_color = vec3(0.60, 0.55, 0.68);
 
-uniform bool optimus = false; // белые панели, чёрный глянец, тёмный металл
-uniform bool spetsnaz = false; // чёрная форма, лицо в балаклаве
+// Чья внешность, Body.Kind: 0 стрелок, 1 Оптимус (белые панели, чёрный глянец), 2 спецназовец (чёрная форма, балаклава).
+// Девушек (3 и дальше) красят girl_skin.gdshader и cowgirl_skin.gdshader, здесь от них только пистолет.
+uniform int look = 0;
 
 instance uniform vec4 glow_color = vec4(1.0, 0.2, 0.05, 1.0);
 instance uniform float glow = 1.5;
@@ -40,6 +41,8 @@ float weave(vec3 p, float scale) {
 }
 
 void fragment() {
+	bool optimus = look == 1;
+	bool spetsnaz = look == 2;
 	float grime = noise(rest * 38.0) * 0.6 + noise(rest * 110.0) * 0.4;
 	vec3 light = vec3(0.0);
 	int kind = int(UV2.x + 0.5); // у спецназовца: см. tools/bake_spetsnaz.gd
@@ -155,7 +158,17 @@ void fragment() {
 	}
 	// Контур, чтобы фигура читалась на тёмном фоне.
 	float rim = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.0);
-	light += (spetsnaz ? vec3(0.05, 0.06, 0.085) : vec3(0.32, 0.16, 0.62) * (optimus ? 0.2 : 0.55)) * rim * (1.0 - dissolve);
+	vec3 edge_light = vec3(0.32, 0.16, 0.62) * (optimus ? 0.2 : 0.55);
+	if (spetsnaz) {
+		edge_light = vec3(0.05, 0.06, 0.085);
+	} else if (look == 3) {
+		edge_light = vec3(0.09, 0.12, 0.24);
+	} else if (look == 4) {
+		edge_light = vec3(0.04, 0.07, 0.12);
+	} else if (look == 5) {
+		edge_light = vec3(0.09, 0.065, 0.045);
+	}
+	light += edge_light * rim * (1.0 - dissolve);
 	light = mix(light, vec3(1.0, 0.75, 0.65), flash * 0.35);
 	if (dissolve > 0.0) {
 		float n = noise(rest * 26.0) * 0.7 + noise(rest * 70.0) * 0.3;

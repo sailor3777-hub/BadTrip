@@ -990,6 +990,24 @@ func case_spetsnaz() -> void:
 	check("упал: таз на высоте %.2f" % g.parts.pelvis.global_position.y, g.parts.pelvis.global_position.y < 0.5)
 
 
+func case_girls() -> void:
+	var looks := [[Body.Kind.KIBORG_BLACK, "kiborg", 100.0], [Body.Kind.KIBORG_WHITE, "kiborg", 145.0], [Body.Kind.COWGIRL, "cowgirl", 115.0]]
+	for row: Array in looks:
+		place(Vector3(0, 0.05, 27))
+		var g: Node3D = director.spawn_at(Vector3(0, 0.05, 14), row[0])
+		g._yaw = PI
+		var shots := [0]
+		g.shot.connect(func(_from: Vector3, _dir: Vector3) -> void: shots[0] += 1)
+		check("%s: своя модель, здоровье %.0f" % [Body.LOOKS[row[0]][0], g.health], row[1] in g._body.MODELS[g.kind].resource_path and g.health == row[2])
+		p.health = 1e9
+		await ticks(600)
+		check("стрелял %d раз, ранил на %.0f" % [shots[0], 1e9 - p.health], shots[0] >= 2 and p.health < 1e9)
+		check("в голову", g.parts.head.take_hit(5.0, g.parts.head.global_position, Vector3.FORWARD) == "head")
+		check("убит", g.parts.chest.take_hit(500.0, g.parts.chest.global_position, Vector3.FORWARD) == "kill" and g.dead)
+		await ticks(240)
+		check("упала: таз на высоте %.2f" % g.parts.pelvis.global_position.y, g.parts.pelvis.global_position.y < 0.5)
+
+
 func case_dm_score() -> void:
 	# Счёт, возвращение ботов, пауза и конец по счёту.
 	var dm: Node = p.get_parent().get_node("Deathmatch")
