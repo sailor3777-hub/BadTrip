@@ -8,7 +8,7 @@ signal left(who: Array)
 signal message(who: Array, op: int, data: PackedByteArray)
 
 const PORT := 9999
-const VERSION := 1 # менять, когда меняются сообщения: разные версии друг друга не поймут
+const VERSION := 2 # менять, когда меняются сообщения: разные версии друг друга не поймут
 const MAX_PEERS := 32
 const MAX_FROM_CLIENT := 1024 # байт: больше честному клиенту не нужно
 

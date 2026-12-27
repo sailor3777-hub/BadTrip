@@ -3,8 +3,14 @@ extends Node3D
 ## Мозги живут в gunner.gd, сюда приходят только скорость, поворот и точка прицеливания.
 
 const Kit = preload("res://weapons/mesh_kit.gd")
-enum Kind { GUNNER, OPTIMUS }
-const MODELS := [preload("res://enemies/model/gunner.scn"), preload("res://enemies/model/optimus.scn")]
+enum Kind { GUNNER, OPTIMUS, SPETSNAZ }
+const MODELS := [preload("res://enemies/model/gunner.scn"), preload("res://enemies/model/optimus.scn"), preload("res://enemies/model/spetsnaz.scn")]
+# Имя и вид для окна «ПЕРСОНАЖ», по порядку Kind. Новому бойцу нужны строка здесь и модель выше.
+const LOOKS := [
+	["СТРЕЛОК", "Тёмный костюм с сиреневой бронёй, в стыках тлеют огни."],
+	["ОПТИМУС", "Белый робот с чёрным стеклянным лицом."],
+	["СПЕЦНАЗОВЕЦ", "Весь в чёрном: балаклава, шлем, бронежилет с подсумками."],
+]
 const SKIN := preload("res://enemies/gunner_skin.gdshader")
 
 const HIT_LAYER := 4 # эти части видят только пули
@@ -96,6 +102,11 @@ static var _mats := {} # внешность -> материалы костюма
 static var _gun_parts := []
 
 
+## Вид из файла или из сети: чужому числу не верим, незнакомый вид это стрелок.
+static func known(v: Variant) -> int:
+	return v if v is int and v >= 0 and v < MODELS.size() else Kind.GUNNER
+
+
 func setup(owner_body: Node3D, yaw: float) -> void:
 	_owner = owner_body
 	_feet = yaw
@@ -110,6 +121,7 @@ func setup(owner_body: Node3D, yaw: float) -> void:
 			m.shader = SKIN
 			m.set_shader_parameter("part", i)
 			m.set_shader_parameter("optimus", kind == Kind.OPTIMUS)
+			m.set_shader_parameter("spetsnaz", kind == Kind.SPETSNAZ)
 			_mats[kind].append(m)
 	for i in 3:
 		_mesh.set_surface_override_material(i, _mats[kind][i])
@@ -610,7 +622,7 @@ func _build_gun() -> void:
 	for pair: Array in _gun_parts:
 		var mi := MeshInstance3D.new()
 		mi.mesh = pair[0]
-		mi.material_override = _gun_material(pair[1])
+		mi.material_override = _gun_material(pair[1], kind == Kind.SPETSNAZ)
 		gun.add_child(mi)
 		_gun_meshes.append(mi)
 	_tip.position = Vector3(0, 0.05, -0.215)
@@ -625,13 +637,15 @@ func _build_gun() -> void:
 static var _gun_mats := {}
 
 
-static func _gun_material(glowing: bool) -> ShaderMaterial:
-	if not _gun_mats.has(glowing):
+static func _gun_material(glowing: bool, spetsnaz: bool) -> ShaderMaterial:
+	var key := Vector2i(int(glowing), int(spetsnaz))
+	if not _gun_mats.has(key):
 		var m := ShaderMaterial.new()
 		m.shader = SKIN
 		m.set_shader_parameter("part", 3 if glowing else 4)
-		_gun_mats[glowing] = m
-	return _gun_mats[glowing]
+		m.set_shader_parameter("spetsnaz", spetsnaz) # у него холодный контур
+		_gun_mats[key] = m
+	return _gun_mats[key]
 
 
 class Part extends RigidBody3D:

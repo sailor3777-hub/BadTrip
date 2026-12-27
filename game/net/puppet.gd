@@ -111,7 +111,8 @@ func fall(part: String, pos: Vector3, dir: Vector3) -> void:
 
 
 func say(key: String, pitch := 1.0) -> void:
-	Sound.play(_voice[key], pitch * Gunner.SPECS[kind].voice)
+	var own: float = Gunner.SPECS[kind].voice if kind < Gunner.SPECS.size() else 1.0 # боец может быть только для людей
+	Sound.play(_voice[key], pitch * own)
 
 
 func play_shot(stream: AudioStream) -> void:

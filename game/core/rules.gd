@@ -1,6 +1,7 @@
 extends RefCounted
 ## Что выбрано в главном меню. Живёт между сценами, последний выбор хранится в match.cfg.
 
+const Body = preload("res://enemies/gunner_body.gd")
 const START_MENU := "res://ui/start_menu.tscn"
 const GAME := "res://main.tscn"
 
@@ -19,6 +20,7 @@ static var welcome := {} # что сервер ответил при входе
 static var notice := "" # почему вернулись в главное меню
 static var nick := "ИГРОК"
 static var address := "127.0.0.1"
+static var hero := 0 # каким бойцом играет человек, Body.Kind
 
 static var deathmatch := false # false: тренировка с настройкой «Врагов»
 static var opponents := 4
@@ -44,19 +46,21 @@ static func save() -> void:
 		push_warning("Не удалось сохранить условия матча")
 
 
-static func load_net() -> void:
+static func load_net(file := _path("net.cfg")) -> void:
 	var cfg := ConfigFile.new()
-	if cfg.load(_path("net.cfg")) == OK:
+	if cfg.load(file) == OK:
 		nick = str(cfg.get_value("net", "nick", nick))
 		address = str(cfg.get_value("net", "address", address))
+		hero = Body.known(cfg.get_value("net", "hero", hero))
 
 
-static func save_net() -> void:
+static func save_net(file := _path("net.cfg")) -> void:
 	var cfg := ConfigFile.new()
 	cfg.set_value("net", "nick", nick)
 	cfg.set_value("net", "address", address)
-	if cfg.save(_path("net.cfg")) != OK:
-		push_warning("Не удалось сохранить имя и адрес")
+	cfg.set_value("net", "hero", hero)
+	if cfg.save(file) != OK:
+		push_warning("Не удалось сохранить имя, адрес и персонажа")
 
 
 static func value(key: String) -> float:

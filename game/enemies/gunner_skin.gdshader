@@ -5,6 +5,7 @@ uniform int part = 0; // 0 костюм, 1 суставы, 2 пластины, 3
 uniform vec3 paint : source_color = vec3(0.60, 0.55, 0.68);
 
 uniform bool optimus = false; // белые панели, чёрный глянец, тёмный металл
+uniform bool spetsnaz = false; // чёрная форма, лицо в балаклаве
 
 instance uniform vec4 glow_color = vec4(1.0, 0.2, 0.05, 1.0);
 instance uniform float glow = 1.5;
@@ -32,10 +33,73 @@ float noise(vec3 p) {
 		mix(mix(hash(i + vec3(0, 0, 1)), hash(i + vec3(1, 0, 1)), f.x), mix(hash(i + vec3(0, 1, 1)), hash(i + vec3(1, 1, 1)), f.x), f.y), f.z);
 }
 
+// Плетение ткани: 0..1, вдали гаснет, чтобы не рябило.
+float weave(vec3 p, float scale) {
+	vec2 w = vec2(p.x + p.y, p.x - p.y + p.z) * scale;
+	return 0.5 + 0.25 * (sin(w.x * 3.14159) + sin(w.y * 3.14159)) * clamp(1.0 - fwidth(w.x), 0.0, 1.0);
+}
+
 void fragment() {
 	float grime = noise(rest * 38.0) * 0.6 + noise(rest * 110.0) * 0.4;
 	vec3 light = vec3(0.0);
-	if (optimus && part == 2 && (UV2.x < 0.5 || UV2.x > 1.5)) {
+	int kind = int(UV2.x + 0.5); // у спецназовца: см. tools/bake_spetsnaz.gd
+	if (spetsnaz && part < 3 && !(part == 2 && kind == 1)) {
+		if (part < 2) {
+			kind = abs(rest.x) > 0.70 ? 5 : 2; // кисти в перчатках, остальное под формой
+		}
+		SPECULAR = 0.35;
+		if (kind == 0) { // кордура: жилет, подсумки, стропы
+			ALBEDO = vec3(0.058, 0.060, 0.064) * (0.6 + 0.8 * weave(rest, 420.0)) * (0.75 + 0.5 * grime);
+			ROUGHNESS = 0.8;
+		} else if (kind == 2) { // форма
+			ALBEDO = vec3(0.011, 0.0115, 0.014) * (0.7 + 0.6 * weave(rest, 300.0)) * (0.7 + 0.6 * grime);
+			ROUGHNESS = 0.9;
+		} else if (kind == 3) { // шлем: матовая краска
+			ALBEDO = vec3(0.036, 0.038, 0.042) * (0.8 + 0.4 * grime);
+			ROUGHNESS = 0.5;
+			SPECULAR = 0.5;
+		} else if (kind == 4) {
+			// Прорезь и глазницы: те же числа, что в bake_spetsnaz.gd.
+			float slit = pow(pow(abs(rest.x) / 0.062, 4.0) + pow(abs(rest.y - 1.7085) / 0.0215, 4.0), 0.25) - 1.0;
+			if (slit > 0.0 || rest.z < 0.0) {
+				float knit = 0.5 + 0.5 * sin(rest.y * 2600.0) * clamp(1.0 - fwidth(rest.y * 800.0), 0.0, 1.0);
+				ALBEDO = vec3(0.024, 0.024, 0.028) * (0.6 + 0.8 * knit) * (0.8 + 0.4 * grime);
+				ALBEDO *= mix(1.0, 0.45, smoothstep(0.10, 0.06, slit) * step(0.0, rest.z)); // подгиб по краю
+				ROUGHNESS = 0.95;
+			} else {
+				vec2 e = vec2(abs(rest.x) - 0.0315, rest.y - 1.708);
+				e.y -= e.x * 0.10;
+				float lid = abs(e.y) - 0.0045 * (1.0 - pow(min(abs(e.x) / 0.0145, 1.0), 2.0)); // миндаль между веками
+				if (lid < 0.0 && abs(e.x) < 0.0145) {
+					discard;
+				}
+				vec3 skin = vec3(0.50, 0.30, 0.215) * (0.86 + 0.28 * grime);
+				skin = mix(skin, vec3(0.42, 0.18, 0.13), 0.35 * smoothstep(0.012, 0.0, lid)); // веки краснее
+				float brow_y = e.y - 0.0135 + abs(e.x + 0.004) * 0.12;
+				float hair = smoothstep(0.0032, 0.0012, abs(brow_y)) * smoothstep(0.021, 0.015, abs(e.x)) * (0.65 + 0.35 * noise(rest * vec3(900.0, 300.0, 300.0)));
+				skin = mix(skin, vec3(0.035, 0.022, 0.016), hair);
+				skin = mix(skin, vec3(0.03, 0.015, 0.012), smoothstep(0.0013, 0.0003, lid) * (e.y > 0.0 ? 1.0 : 0.45) * step(abs(e.x), 0.0155)); // ресницы
+				skin *= mix(0.45, 1.0, smoothstep(0.0, -0.18, slit)); // тень от ткани
+				ALBEDO = skin;
+				ROUGHNESS = 0.55;
+			}
+		} else if (kind == 5) { // кожа и резина: перчатки, берцы, щитки
+			ALBEDO = vec3(0.017, 0.017, 0.019) * (0.75 + 0.5 * grime);
+			ROUGHNESS = 0.46;
+			SPECULAR = 0.5;
+		} else if (kind == 6) { // надписи
+			ALBEDO = vec3(0.62, 0.64, 0.66) * (0.8 + 0.4 * grime);
+			ROUGHNESS = 0.7;
+		} else { // глаза
+			float r = length(vec2(abs(rest.x) - 0.0315, rest.y - 1.708));
+			vec3 iris = mix(vec3(0.10, 0.20, 0.28), vec3(0.25, 0.42, 0.52), smoothstep(0.0055, 0.0025, r));
+			ALBEDO = mix(iris, vec3(0.42, 0.39, 0.37), smoothstep(0.0052, 0.0060, r));
+			ALBEDO = mix(vec3(0.004), ALBEDO, smoothstep(0.0021, 0.0026, r));
+			ALBEDO *= 1.0 - 0.45 * smoothstep(0.0005, 0.0060, rest.y - 1.708); // тень века
+			ROUGHNESS = 0.08;
+			SPECULAR = 0.6;
+		}
+	} else if (optimus && part == 2 && (UV2.x < 0.5 || UV2.x > 1.5)) {
 		if (UV2.x < 0.5) { // литой белый корпус, стык темнеет к краю
 			ALBEDO = mix(vec3(0.74, 0.75, 0.77), vec3(0.05), UV2.y) * (0.97 + 0.03 * grime);
 			ROUGHNESS = 0.3;
@@ -91,7 +155,7 @@ void fragment() {
 	}
 	// Контур, чтобы фигура читалась на тёмном фоне.
 	float rim = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.0);
-	light += vec3(0.32, 0.16, 0.62) * rim * (optimus ? 0.2 : 0.55) * (1.0 - dissolve);
+	light += (spetsnaz ? vec3(0.05, 0.06, 0.085) : vec3(0.32, 0.16, 0.62) * (optimus ? 0.2 : 0.55)) * rim * (1.0 - dissolve);
 	light = mix(light, vec3(1.0, 0.75, 0.65), flash * 0.35);
 	if (dissolve > 0.0) {
 		float n = noise(rest * 26.0) * 0.7 + noise(rest * 70.0) * 0.3;

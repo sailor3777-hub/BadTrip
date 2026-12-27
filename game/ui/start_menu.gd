@@ -5,10 +5,11 @@ const Carbon = preload("res://ui/carbon.gd")
 const Rules = preload("res://core/rules.gd")
 const Room = preload("res://world/test_room.gd")
 const Body = preload("res://enemies/gunner_body.gd")
+const HeroPick = preload("res://ui/hero_pick.gd")
 const WIDTH := 480.0
 
 var _cam := Camera3D.new()
-var _body := Body.new()
+var _body: Body
 var _t := 0.0
 const Link = preload("res://net/link.gd")
 const WAIT := 8.0 # секунд ждём ответа сервера
@@ -21,6 +22,8 @@ var _status: Label
 var _link: Link
 var _waited := 0.0
 var _setup: Control
+var _hero: Control
+var _heroes: HeroPick
 var _loading: Control
 var _buttons := {}
 var _sliders := {}
@@ -35,9 +38,7 @@ func _ready() -> void:
 	_cam.fov = 60.0
 	add_child(_cam)
 	_cam.make_current()
-	_body.position = Vector3(2.6, 0, 21.5)
-	add_child(_body)
-	_body.setup(_body, 0.0)
+	_show_hero()
 	var lamp := OmniLight3D.new()
 	lamp.position = Vector3(1.2, 2.4, 24.0)
 	lamp.light_color = Color(0.75, 0.85, 1.0)
@@ -59,6 +60,8 @@ func _ready() -> void:
 	_button(_home, "ТРЕНИРОВКА", func() -> void: _start(false))
 	_home.get_child(0).add_child(_label("СЕТЕВАЯ ИГРА", 20))
 	_button(_home, "ПОДКЛЮЧИТЬСЯ К СЕРВЕРУ", func() -> void: _open(_net))
+	_home.get_child(0).add_child(_label("ТВОЙ БОЕЦ", 20))
+	_button(_home, "ПЕРСОНАЖ", func() -> void: _open(_hero))
 	_button(_home, "ВЫХОД", func() -> void: get_tree().quit())
 	_setup = _plate(ui)
 	_setup.get_child(0).add_child(_label("DEATHMATCH", 24))
@@ -82,7 +85,20 @@ func _ready() -> void:
 	rows.add_child(_status)
 	_button(_net, "В СЕТЬ", _connect)
 	_button(_net, "К МЕНЮ", func() -> void: _open(_home))
-	for plate: Control in [_home, _setup, _net]:
+	_hero = _plate(ui)
+	_hero.visible = false # сразу: иначе карточки соберут модели ещё до показа
+	rows = _hero.get_child(0)
+	rows.add_child(_label("ПЕРСОНАЖ", 24))
+	var hint := _label("Таким тебя видят другие игроки по сети", 18)
+	hint.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
+	rows.get_child(0).add_child(hint)
+	hint.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	_heroes = HeroPick.new(Rules.hero)
+	_heroes.picked.connect(_pick_hero)
+	rows.add_child(_heroes)
+	_button(_hero, "ГОТОВО", func() -> void: _open(_home))
+	_hero.size.x = rows.get_combined_minimum_size().x + 68
+	for plate: Control in [_home, _setup, _net, _hero]:
 		plate.size.y = plate.get_child(0).get_combined_minimum_size().y + 64
 	_open(_home)
 	if Rules.notice != "":
@@ -130,10 +146,29 @@ func _input(event: InputEvent) -> void:
 
 
 func _open(what: Control) -> void:
-	for plate: Control in [_home, _setup, _net]:
+	for plate: Control in [_home, _setup, _net, _hero]:
 		plate.visible = plate == what
 	_hang_up()
 	_say("", false)
+
+
+func _pick_hero(kind: int) -> void:
+	if kind == Rules.hero:
+		return
+	Rules.hero = kind
+	Rules.save_net()
+	_show_hero()
+
+
+## Боец на фоне. Сменить вид готовому телу нельзя, поэтому каждый раз новое.
+func _show_hero() -> void:
+	if _body:
+		_body.queue_free()
+	_body = Body.new()
+	_body.kind = Rules.hero
+	_body.position = Vector3(2.6, 0, 21.5)
+	add_child(_body)
+	_body.setup(_body, 0.0)
 
 
 # --- Подключение ---
@@ -156,7 +191,7 @@ func _connect() -> void:
 	Rules.save_net()
 	_say("ПОДКЛЮЧАЮСЬ…", false)
 	_link = Link.new()
-	_link.joined.connect(func(_who: Array) -> void: _link.to_server(Link.HELLO, [Link.VERSION, Rules.nick]))
+	_link.joined.connect(func(_who: Array) -> void: _link.to_server(Link.HELLO, [Link.VERSION, Rules.nick, Rules.hero]))
 	_link.message.connect(_on_answer)
 	_waited = 0.0
 	if _link.join(Rules.address) != OK:

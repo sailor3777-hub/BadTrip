@@ -1,6 +1,7 @@
 extends Node
 ## Сетевой игрок без человека: проходит обычный путь входа, бегает и стреляет, печатает, что видел.
-## godot --headless --path game res://tests/net_client.tscn -- <имя> <адрес> <секунд> [idle|fight|pose|cheat|junk|old] [задержка, мс]
+## godot --headless --path game res://tests/net_client.tscn -- <имя> <адрес> <секунд> [idle|fight|pose|cheat|junk|old] [задержка, мс] [вид]
+## old: здоровается как игра первой версии, без вида. В итоге people: имя человека и вид, в котором его видно.
 
 const Rules = preload("res://core/rules.gd")
 const Link = preload("res://net/link.gd")
@@ -10,7 +11,7 @@ var p: CharacterBody3D
 var net: Node
 var dm: Node
 var mode := "fight"
-var seen := {hits = 0, kills = 0, deaths = 0, hurt = 0, bolts = 0, shots = 0, back = 0, overs = 0, new = 0, moved = 0.0, worst_gap = 0.0, corpse = 0, optimus = 0}
+var seen := {hits = 0, kills = 0, deaths = 0, hurt = 0, bolts = 0, shots = 0, back = 0, overs = 0, new = 0, moved = 0.0, worst_gap = 0.0, corpse = 0, optimus = 0, spetsnaz = 0, people = {}}
 var _was := {}
 var _t := 0.0
 var _shot_t := 1.0
@@ -24,8 +25,9 @@ func _ready() -> void:
 	mode = a[3] if a.size() > 3 else "fight"
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	link.lag = float(a[4]) / 1000.0 if a.size() > 4 else 0.0
+	var hello := [1, a[0]] if mode == "old" else [Link.VERSION, a[0], int(a[5]) if a.size() > 5 else 0]
 	var state := {done = false}
-	link.joined.connect(func(_w: Array) -> void: link.to_server(Link.HELLO, [Link.VERSION + int(mode == "old"), a[0]]))
+	link.joined.connect(func(_w: Array) -> void: link.to_server(Link.HELLO, hello))
 	var first := func(_w: Array, op: int, data: PackedByteArray) -> void:
 		if op == Link.REFUSE:
 			print("%s ОТКАЗ: %s" % [a[0], bytes_to_var(data)[0]])
@@ -89,6 +91,10 @@ func _physics_process(delta: float) -> void:
 		if is_instance_valid(o) and o.alive:
 			if o.kind == 1 and o._body.kind == 1:
 				seen.optimus = 1
+			if o.kind == 2 and o._body.kind == 2:
+				seen.spetsnaz = 1
+			if o.human and o.kind == o._body.kind and net._names.has(id):
+				seen.people[net._names[id].name] = o.kind
 			if _was.has(id) and _was[id][1] == o.life:
 				var gone: float = o.global_position.distance_to(_was[id][0])
 				seen.moved += gone

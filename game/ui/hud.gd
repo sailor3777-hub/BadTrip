@@ -22,12 +22,12 @@ func _ready() -> void:
 	cross.set_anchors_preset(Control.PRESET_CENTER)
 	cross.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(cross)
-	get_node("../Player").weapon.target_hit.connect(cross.mark)
-	get_node("../Player").weapon.scoped.connect(func(on: bool) -> void:
-		_scope.visible = on
-		cross.queue_redraw())
-	get_node("../Player").weapon.switched.connect(func(_i: int) -> void: cross.queue_redraw())
 	var player := get_node("../Player")
+	player.weapon.target_hit.connect(cross.mark)
+	player.weapon.scoped.connect(func(on: bool) -> void:
+		_scope.visible = on and not player.weapon.spec.get("red_dot", false) # у коллиматора своё стекло
+		cross.queue_redraw())
+	player.weapon.switched.connect(func(_i: int) -> void: cross.queue_redraw())
 	var ouch := _sound(Synth.sweep(170.0, 60.0, 0.22, 0.45, 12.0, 0.9))
 	var good := _sound(Synth.sweep(420.0, 1050.0, 0.28, 0.0, 6.0, 0.5))
 	player.hurt.connect(func(amount: float, from: Vector3) -> void:
@@ -222,7 +222,7 @@ class Crosshair extends Control:
 				var n := d.normalized()
 				draw_line(n * (near - 1.0), n * (far + 1.0), Color(0, 0, 0, c.a * 0.7), 5.0, true)
 				draw_line(n * near, n * far, c, 3.0, true)
-		if player.weapon.in_scope or player.weapon._want == 7: # у снайперки крест только в прицеле
+		if player.weapon.in_scope or player.weapon._want == 7: # в прицеле своя марка, у снайперки без прицела креста нет
 			return
 		for d: Vector2 in [Vector2.UP, Vector2.DOWN, Vector2.LEFT, Vector2.RIGHT]:
 			draw_line(d * 5, d * 13, Color(0, 0, 0, 0.7), 4.0)

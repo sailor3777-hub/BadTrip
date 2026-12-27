@@ -5,6 +5,7 @@ extends Node3D
 
 const Kit = preload("res://weapons/mesh_kit.gd")
 const STEEL = preload("res://weapons/steel.gdshader")
+const LENS = preload("res://weapons/lens.gdshader")
 const VIEW_LAYER := 2 # отдельный слой: для оружия в руках свой свет
 const VIEW_FOV := 52.0 # своя перспектива, чтобы широкий угол обзора не вытягивал оружие
 
@@ -15,6 +16,7 @@ var mag_base := Vector3(0, -0.125, 0.071) # пятка вставленного 
 var travel := 0.040 # ход затвора
 var solids := [] # цевьё для подбора левой руки: [полуширина, контур]
 var support := Vector3.ZERO # где ладонь держит цевьё снизу; ноль: пистолетный хват
+var sight := Vector3.ZERO # центр стекла коллиматора; ноль: его нет
 var charge := {} # взвод левой рукой: at, palm, fingers
 
 var slide := Node3D.new() # затвор, ходит при каждом выстреле
@@ -91,6 +93,29 @@ func _hammer_ring() -> void:
 	_bar(hammer, [2, 0, -4, 9, -11, 16], 6, 6, 1.4, small)
 	_rod(hammer, Vector2(-11, 16), 0, 5, 6.4, true, small)
 	_rod(hammer, Vector2(-11, 16), 0, 2.2, 6.8, true, dark)
+
+
+## Рамка коллиматора со стеклом. at: центр стекла, half: полуширина и полувысота рамки, depth: длина вдоль ствола.
+func _window(at: Vector2, half: Vector2, corner: float, thick: float, depth: float, mat: Material, glass: Dictionary) -> void:
+	sight = Kit.to3(at.x, at.y, 0)
+	var path := [Vector2(0.5, -half.y)]
+	for i in 4:
+		var c: Vector2 = [Vector2(1, -1), Vector2(1, 1), Vector2(-1, 1), Vector2(-1, -1)][i] * (half - Vector2.ONE * corner)
+		for k in 7:
+			path.append(c + Vector2.from_angle(PI / 2 * (i - 1 + k / 6.0)) * corner)
+	path.append(Vector2(-0.5, -half.y))
+	var rim := _part(self, Kit.ribbon(path, thick, depth, 0.9), mat)
+	rim.position = sight
+	rim.rotation.y = -PI / 2 # профиль рамки смотрит на стрелка
+	_box(self, at.x - depth * 0.5 - 0.2, at.y - half.y - thick * 0.5 - 0.2, at.x + depth * 0.5 + 0.2, at.y - half.y + thick * 0.5 + 0.2, 7, 0.8, mat) # закрыть стык
+	var m := ShaderMaterial.new()
+	m.shader = LENS
+	m.set_shader_parameter("fov_override", VIEW_FOV)
+	for key: String in glass:
+		m.set_shader_parameter(key, glass[key])
+	var quad := QuadMesh.new()
+	quad.size = (half * 2.0 - Vector2.ONE * thick * 0.6) * Kit.MM
+	_part(self, quad, m).position = sight
 
 
 ## Кольцо вокруг оси ствола.

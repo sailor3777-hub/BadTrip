@@ -36,7 +36,7 @@ func _process(delta: float) -> void:
 		if _delay <= 0.0:
 			_delay = 0.6 if alive.size() + 1 < want else RESPAWN_DELAY
 			_count += 1
-			spawn_at(_pick_spot(alive), Body.Kind.OPTIMUS if _count % 2 == 0 else Body.Kind.GUNNER)
+			spawn_at(_pick_spot(alive), (_count - 1) % Body.Kind.size()) # по очереди
 
 
 func living() -> Array:

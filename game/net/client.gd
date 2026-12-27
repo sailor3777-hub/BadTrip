@@ -170,8 +170,7 @@ func _make_puppet(id: int, row: Dictionary) -> Puppet:
 	var p := Puppet.new()
 	p.life = row.life
 	p.human = row.flags & Pack.HUMAN != 0
-	if row.flags & Pack.OPTIMUS:
-		p.kind = Puppet.Body.Kind.OPTIMUS
+	p.kind = Puppet.Body.known(row.kind)
 	p.color = _names[id].color if _names.has(id) else Color.WHITE
 	p.show_row(row)
 	_director.add_child(p)

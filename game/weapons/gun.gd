@@ -27,6 +27,7 @@ const RANGE := 300.0
 const RELOAD_TIME := 1.45 # движения рук расписаны на это время, у других стволов растягиваются
 const SWITCH_TIME := 0.36
 const AIM_TIME := 0.14
+const EYE := 0.20 # от глаза до стекла коллиматора
 const BOLT_START := 0.28 # сек после выстрела, когда рука берётся за затвор
 const BOLT_TIME := 0.85
 
@@ -120,7 +121,7 @@ func pull_trigger() -> void:
 	_click = CLICK_BUFFER
 
 
-## Правая кнопка по кругу: ближе, ещё ближе, без прицела.
+## Правая кнопка по кругу: ближе, ещё ближе, без прицела. У коллиматора одно приближение.
 func cycle_scope() -> void:
 	if spec.has("zoom") and not reloading and _swap >= 1.0:
 		_level = (_level + 1) % (spec.zoom.size() + 1)
@@ -131,18 +132,21 @@ func _update_scope(delta: float) -> void:
 	var on: bool = _level > 0 and not reloading and _swap >= 1.0 and player.mouse_look and not player.dead
 	on = on and (_since_shot < 0.1 or _cooldown <= AIM_TIME)
 	_aim = move_toward(_aim, 1.0 if on else 0.0, delta / AIM_TIME)
-	if not on:
+	var red: bool = spec.get("red_dot", false)
+	if not on and not red:
 		_aim = minf(_aim, 0.8) # отрываемся сразу
 	var now := _aim >= 1.0
-	if now:
+	if red: # ствол на виду, поэтому приближаем плавно
+		zoom = lerpf(1.0, spec.zoom[0], smoothstep(0.0, 1.0, _aim))
+	elif now:
 		var goal: float = spec.zoom[_level - 1]
 		zoom = goal if not in_scope else lerpf(zoom, goal, 1.0 - exp(-30.0 * delta))
 	else:
 		zoom = 1.0
 	if now != in_scope:
 		in_scope = now
-		_model.visible = not now
-		_hands.visible = not now
+		_model.visible = red or not now
+		_hands.visible = red or not now
 		scoped.emit(now)
 
 
@@ -182,6 +186,7 @@ func shot_sound(i: int) -> AudioStream:
 
 
 func _take(i: int) -> void:
+	_level = 0
 	_ammo_left[index] = ammo
 	_model.visible = false
 	index = i
@@ -270,7 +275,11 @@ func _fire(delta: float) -> void:
 	_slide_locked = spec.holds_open and ammo == 0
 
 	var cam: Camera3D = player.camera
-	var spread := deg_to_rad((spec.get("hip", spec.spread) + _bloom if not in_scope else spec.spread) * float(Tuning.values.pistol_spread) / 100.0)
+	var red: bool = spec.get("red_dot", false)
+	var wide: float = spec.get("hip", spec.spread) + _bloom
+	if in_scope: # через коллиматор очередь расходится вдвое меньше, в оптике разброса нет
+		wide = spec.spread + (_bloom * 0.5 if red else 0.0)
+	var spread := deg_to_rad(wide * float(Tuning.values.pistol_spread) / 100.0)
 	var off := Vector2.from_angle(randf() * TAU) * sqrt(randf()) * tan(spread)
 	var dir := (cam.global_basis * Vector3(off.x, off.y, -1.0)).normalized()
 	var from := cam.global_position
@@ -302,7 +311,7 @@ func _fire(delta: float) -> void:
 	_kick = minf(_kick + spec.kick, 1.6 * maxf(spec.kick, 0.6))
 	_kick_roll = randf_range(-1.0, 1.0)
 	_flash.rotation.z = randf() * TAU
-	_flash.scale = Vector3.ONE * randf_range(0.8, 1.2) * spec.flash
+	_flash.scale = Vector3.ONE * randf_range(0.8, 1.2) * spec.flash * (0.5 if in_scope else 1.0) # не закрывать цель
 	_flash_light.global_position = muzzle
 	_play("shot_" + spec.id, randf_range(0.96, 1.04))
 	fired.emit()
@@ -387,27 +396,30 @@ func _animate(delta: float) -> void:
 	_model.handle.position.z = pull * _model.travel
 	_model.hammer.rotation.x = 0.5 * minf(back * 2.0, 1.0)
 	_model.trigger.rotation.x = -0.3 * clampf(1.0 - _since_shot / 0.12, 0.0, 1.0)
-	_flash.visible = _since_shot < 0.035 and not in_scope
+	_flash.visible = _since_shot < 0.035 and _model.visible
 	_flash_light.light_energy = 5.0 * clampf(1.0 - _since_shot / 0.06, 0.0, 1.0)
-	_hand_flash.light_energy = _flash_light.light_energy * 0.12
+	_hand_flash.light_energy = _flash_light.light_energy * (0.0 if _aim > 0.5 else 0.12) # у глаза рамка прицела слепила бы бликами
 
 	_kick *= exp(-13.0 * delta)
-	var pos: Vector3 = spec.hold + Vector3(0, 0.006, 0.038) * _kick
-	var rot := Vector3(0.17 * _kick, 0.035, 0.05 * _kick_roll * _kick)
+	# Коллиматор: стекло встаёт ровно против глаза, и ствол почти не качается.
+	var eye := smoothstep(0.0, 1.0, _aim) if _model.sight != Vector3.ZERO else 0.0
+	var loose := 1.0 - 0.88 * eye
+	var pos: Vector3 = spec.hold.lerp(Vector3(0, 0, -EYE) - _model.sight, eye) + Vector3(0, 0.006 * loose, 0.038 * (1.0 - 0.5 * eye)) * _kick
+	var rot := Vector3(0.17 * _kick * loose, 0.035 * (1.0 - eye), 0.05 * _kick_roll * _kick * loose)
 
 	# Шаги, инерция поворота и приземление.
 	var speed: float = player.horizontal_speed()
 	var grounded: bool = player.is_on_floor()
 	_bob += speed * delta * 1.05
 	_bob_amount = lerpf(_bob_amount, minf(speed / 10.0, 1.2) if grounded else 0.0, 1.0 - exp(-10.0 * delta))
-	pos += Vector3(sin(_bob) * 0.0045, -absf(cos(_bob)) * 0.005, 0) * _bob_amount
+	pos += Vector3(sin(_bob) * 0.0045, -absf(cos(_bob)) * 0.005, 0) * _bob_amount * loose
 	var look := Vector2(player.yaw, player.pitch)
 	var turn := Vector2(wrapf(look.x - _last_look.x, -PI, PI), look.y - _last_look.y) / maxf(delta, 0.0001)
 	_last_look = look
 	_sway = _sway.lerp((turn * 0.006).limit_length(0.05), 1.0 - exp(-14.0 * delta))
-	rot += Vector3(-_sway.y, -_sway.x, -_sway.x * 0.8)
+	rot += Vector3(-_sway.y, -_sway.x, -_sway.x * 0.8) * loose
 	_fall = lerpf(_fall, clampf(player.velocity.y * 0.0016, -0.014, 0.014), 1.0 - exp(-12.0 * delta))
-	pos.y -= _fall
+	pos.y -= _fall * loose
 
 	# Перезарядка: завалить, выбросить магазин, вставить новый, вернуть на место.
 	_model.mag.visible = true
@@ -425,7 +437,8 @@ func _animate(delta: float) -> void:
 			# Старый падает сам, новый приносит левая рука: сбоку снизу, под конец ровно вдоль рукояти.
 			_model.mag.position = _model.mag_axis * (drop * drop * 0.16) if t < 0.42 else _mag_path(rise)
 			_model.mag.visible = t < 0.36 or t > 0.42
-	pos = pos.lerp(Vector3(0.0, -0.075, -0.24), smoothstep(0.0, 1.0, _aim)) # прицел к глазу
+	if eye == 0.0:
+		pos = pos.lerp(Vector3(0.0, -0.075, -0.24), smoothstep(0.0, 1.0, _aim)) # оптика к глазу
 	rot.z += 0.16 * bolt[0]
 	rot.x += 0.05 * bolt[0]
 	if _swap < 1.0: # ствол уходит вниз и поднимается новый

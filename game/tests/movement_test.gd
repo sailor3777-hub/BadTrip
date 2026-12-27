@@ -3,6 +3,8 @@ extends Node
 ## godot --headless --fixed-fps 120 --path game res://tests/movement_test.tscn -- run
 
 const Rules = preload("res://core/rules.gd")
+const Pack = preload("res://net/pack.gd")
+const Body = preload("res://enemies/gunner_body.gd")
 
 var p: CharacterBody3D
 var ok := true
@@ -512,6 +514,57 @@ func case_sniper() -> void:
 	check("смерть убирает прицел", not gun.in_scope and is_equal_approx(p.camera.fov, wide))
 
 
+## Коллиматоры АК-47 и М-4: ствол остаётся в руках, стекло против глаза, пули кучнее.
+func case_red_dot() -> void:
+	var gun: Node3D = p.weapon
+	place(Vector3(0, 0.05, 26))
+	p.yaw = PI
+	await ticks(30)
+	var wide: float = p.camera.fov
+	for k: Key in [KEY_6, KEY_7]:
+		press_key(k)
+		await ticks(60)
+		var title: String = gun.spec.name
+		right_click()
+		await ticks(40)
+		var glass: Vector3 = gun.transform * gun._model.sight
+		check("%s: в прицеле, обзор %.0f -> %.0f" % [title, wide, p.camera.fov], gun.in_scope and absf(gun.zoom - 1.3) < 0.01 and p.camera.fov < wide)
+		check("%s: ствол и руки на виду" % title, gun._model.visible and gun._hands.visible)
+		check("%s: стекло против глаза, мимо на %.1f мм" % [title, Vector2(glass.x, glass.y).length() * 1000.0], Vector2(glass.x, glass.y).length() < 0.001)
+		# Очередь: марка (центр экрана) не должна уходить за край стекла.
+		Input.action_press("fire")
+		gun.trigger_held = true
+		var off := 0.0
+		for i in 120:
+			await ticks(1)
+			glass = gun.transform * gun._model.sight
+			off = maxf(off, Vector2(glass.x, glass.y).length())
+		Input.action_release("fire")
+		check("%s: в очереди стекло уходит на %.1f мм" % [title, off * 1000.0], gun.ammo < 25 and off < 0.012)
+		await ticks(60)
+		right_click()
+		await ticks(40)
+		check("%s: второй щелчок убирает" % title, not gun.in_scope and gun.zoom == 1.0 and is_equal_approx(p.camera.fov, wide))
+		right_click()
+		await ticks(40)
+		gun.start_reload()
+		await ticks(30)
+		check("%s: при перезарядке прицел убран" % title, gun.reloading and not gun.in_scope and gun.zoom == 1.0)
+		await ticks(300)
+		right_click()
+		await ticks(40)
+	press_key(KEY_1)
+	await ticks(60)
+	check("смена ствола убирает прицел", gun.index == 0 and not gun.in_scope and gun.zoom == 1.0)
+	press_key(KEY_6)
+	await ticks(60)
+	right_click()
+	await ticks(40)
+	p.take_damage(1000.0, Vector3.ZERO)
+	await ticks(30)
+	check("смерть убирает прицел", not gun.in_scope and is_equal_approx(p.camera.fov, wide))
+
+
 func right_click() -> void:
 	var ev := InputEventMouseButton.new()
 	ev.button_index = MOUSE_BUTTON_RIGHT
@@ -921,6 +974,22 @@ func case_optimus() -> void:
 	check("упал: таз на высоте %.2f" % g.parts.pelvis.global_position.y, g.parts.pelvis.global_position.y < 0.5)
 
 
+func case_spetsnaz() -> void:
+	place(Vector3(0, 0.05, 27))
+	var g: Node3D = director.spawn_at(Vector3(0, 0.05, 14), 2)
+	g._yaw = PI
+	var shots := [0]
+	g.shot.connect(func(_from: Vector3, _dir: Vector3) -> void: shots[0] += 1)
+	check("своя модель, здоровье %.0f" % g.health, "spetsnaz" in g._body.MODELS[g.kind].resource_path and g.health == 130.0)
+	p.health = 1e9
+	await ticks(600)
+	check("стрелял %d раз, ранил на %.0f" % [shots[0], 1e9 - p.health], shots[0] >= 4 and p.health < 1e9)
+	check("в голову", g.parts.head.take_hit(5.0, g.parts.head.global_position, Vector3.FORWARD) == "head")
+	check("убит", g.parts.chest.take_hit(500.0, g.parts.chest.global_position, Vector3.FORWARD) == "kill" and g.dead)
+	await ticks(240)
+	check("упал: таз на высоте %.2f" % g.parts.pelvis.global_position.y, g.parts.pelvis.global_position.y < 0.5)
+
+
 func case_dm_score() -> void:
 	# Счёт, возвращение ботов, пауза и конец по счёту.
 	var dm: Node = p.get_parent().get_node("Deathmatch")
@@ -930,7 +999,8 @@ func case_dm_score() -> void:
 	dm.left = 600.0
 	await ticks(200)
 	check("бойцов %d, ботов живых %d из 4" % [dm.fighters.size(), director.living().size()], dm.fighters.size() == 5 and director.living().size() == 4)
-	check("оптимусов 2 из 4", director.living().filter(func(g: Node3D) -> bool: return g.kind == 1).size() == 2)
+	var kinds: Array = director.living().map(func(g: Node3D) -> int: return g.kind)
+	check("все три внешности в матче: %s" % [kinds], 0 in kinds and 1 in kinds and 2 in kinds)
 	var bots: Array = dm.fighters.slice(1)
 	bots[0].node.parts.chest.take_hit(500.0, Vector3.ZERO, Vector3.FORWARD)
 	check("за бота очко игроку", dm.fighters[0].kills == 1 and bots[0].deaths == 1)
@@ -1148,6 +1218,42 @@ func case_net_order() -> void:
 	check("порядок после загрузки %s" % [got], got == [1, 2])
 	a.close()
 	b.close()
+
+
+func case_net_look() -> void:
+	# Вид бойца едет в одном байте с флагами и не путается с ними.
+	var rows := []
+	for kind in 16:
+		rows.append({id = kind + 1, life = 1, flags = kind ^ 15, kind = kind, pos = Vector3.ONE, vel = Vector3.ZERO, yaw = 0.0, charge = 0.0, aim = Vector3.ZERO, lean = 0.0})
+	var b := Pack.snap(1.0, 2.0, rows)
+	var back: Dictionary = Pack.read_snap(b).rows
+	check("размер строки прежний", b.size() == 13 + 34 * 16)
+	check("вид и флаги целы", range(16).all(func(k: int) -> bool: return back[k + 1].kind == k and back[k + 1].flags == k ^ 15))
+	check("строк с именами столько же, сколько видов и моделей", Body.LOOKS.size() == Body.Kind.size() and Body.MODELS.size() == Body.Kind.size())
+	check("незнакомый вид это стрелок", [-1, Body.Kind.size(), 1 << 40, 1.0, "2", null].all(func(v: Variant) -> bool: return Body.known(v) == 0))
+	check("знакомый остаётся", range(Body.Kind.size()).all(func(k: int) -> bool: return Body.known(k) == k))
+
+
+func case_hero_saved() -> void:
+	# Выбор хранится рядом с именем и адресом. Свой файл, чтобы не тронуть настройки игрока.
+	const FILE := "user://hero_test.cfg"
+	Rules.nick = "ПРОВЕРКА"
+	Rules.address = "10.0.0.1:77"
+	Rules.hero = 2
+	Rules.save_net(FILE)
+	Rules.nick = ""
+	Rules.address = ""
+	Rules.hero = 0
+	Rules.load_net(FILE)
+	check("всё вернулось: %s, %s, %d" % [Rules.nick, Rules.address, Rules.hero], Rules.nick == "ПРОВЕРКА" and Rules.address == "10.0.0.1:77" and Rules.hero == 2)
+	for bad: String in ["99", "-1", "1.5", "\"спецназ\"", "[1]"]:
+		Rules.hero = 2
+		var f := FileAccess.open(FILE, FileAccess.WRITE)
+		f.store_string("[net]\n\nnick=\"ИМЯ\"\naddress=\"адрес\"\nhero=%s\n" % bad)
+		f.close()
+		Rules.load_net(FILE)
+		check("hero=%s: стрелок, имя и адрес целы" % bad, Rules.hero == 0 and Rules.nick == "ИМЯ" and Rules.address == "адрес")
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(FILE))
 
 
 func place(pos: Vector3) -> void:

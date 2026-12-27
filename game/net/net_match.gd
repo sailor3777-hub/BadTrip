@@ -154,7 +154,7 @@ func _on_left(who: Array) -> void:
 	_roster_due = true
 
 
-func _welcome(who: Array, version: int, nick: String) -> void:
+func _welcome(who: Array, version: int, nick: String, kind: int) -> void:
 	_guests.erase(who)
 	var no := ""
 	if version != Link.VERSION:
@@ -168,6 +168,7 @@ func _welcome(who: Array, version: int, nick: String) -> void:
 		return
 	_remove(bot)
 	var f := _add(true, _clean_name(nick), bot.color)
+	f.kind = Gunner.Body.known(kind)
 	f.wait = 0.05
 	var seat := Seat.new()
 	seat.who = who
@@ -210,6 +211,7 @@ func _bring(f: Fighter) -> void:
 		if is_instance_valid(f.node):
 			f.node.queue_free()
 		var a := Avatar.new()
+		a.kind = f.kind
 		a.position = pick_spot()
 		_director.add_child(a)
 		f.node = a
@@ -279,11 +281,13 @@ func _tell_roster() -> void:
 
 func _on_message(who: Array, op: int, data: PackedByteArray) -> void:
 	if op == Link.HELLO and _guests.has(who):
-		var hi := Link.unpack(data, [TYPE_INT, TYPE_STRING])
+		var hi := Link.unpack(data, [TYPE_INT, TYPE_STRING, TYPE_INT])
+		if hi.is_empty() and Link.unpack(data, [TYPE_INT, TYPE_STRING]):
+			hi = [1, "", 0] # игра первой версии вида не присылала: пусть получит внятный отказ
 		if hi.is_empty():
 			link.kick(who)
 		else:
-			_welcome(who, hi[0], hi[1])
+			_welcome(who, hi[0], hi[1], hi[2])
 		return
 	var seat: Seat = _humans.get(who)
 	if seat == null:
@@ -439,7 +443,7 @@ func _send_snap() -> void:
 		if n == null or not n.alive:
 			continue
 		var flags := Pack.ALIVE
-		var row := {id = f.id, life = f.life, pos = n.global_position, vel = Vector3.ZERO if over else n.velocity, charge = 0.0, aim = Vector3.ZERO, lean = 0.0}
+		var row := {id = f.id, life = f.life, kind = f.kind, pos = n.global_position, vel = Vector3.ZERO if over else n.velocity, charge = 0.0, aim = Vector3.ZERO, lean = 0.0}
 		if f.human:
 			flags |= Pack.HUMAN | Pack.AIM | (Pack.CROUCH if n.crouched else 0)
 			row.yaw = n.yaw
@@ -447,8 +451,6 @@ func _send_snap() -> void:
 			row.lean = n.lean
 		else:
 			row.yaw = n._yaw
-			if n.kind == Gunner.Body.Kind.OPTIMUS:
-				flags |= Pack.OPTIMUS
 			if n.state == Gunner.State.FIGHT:
 				flags |= Pack.AIM
 				row.aim = n._aim

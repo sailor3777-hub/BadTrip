@@ -4,7 +4,7 @@ extends RefCounted
 const STATE_SIZE := 28
 const ROW := 34
 
-enum { ALIVE = 1, CROUCH = 2, AIM = 4, HUMAN = 8, OPTIMUS = 16 }
+enum { ALIVE = 1, CROUCH = 2, AIM = 4, HUMAN = 8 } # младшие 4 бита, в старших номер вида (Body.Kind)
 
 
 static func state(life: int, pos: Vector3, vel: Vector3, yaw: float, pitch: float, lean: float, crouch: bool, gun: int) -> PackedByteArray:
@@ -31,7 +31,7 @@ static func read_state(b: PackedByteArray) -> Dictionary:
 	return s
 
 
-## Снимок мира. rows: словари с полями id, life, flags, pos, vel, yaw, charge, aim, lean.
+## Снимок мира. rows: словари с полями id, life, flags, kind, pos, vel, yaw, charge, aim, lean.
 static func snap(clock: float, left: float, rows: Array) -> PackedByteArray:
 	var b := PackedByteArray()
 	b.resize(13 + ROW * rows.size())
@@ -42,7 +42,7 @@ static func snap(clock: float, left: float, rows: Array) -> PackedByteArray:
 	for r: Dictionary in rows:
 		b.encode_u8(at, r.id)
 		b.encode_u8(at + 1, r.life)
-		b.encode_u8(at + 2, r.flags)
+		b.encode_u8(at + 2, r.flags | r.kind << 4)
 		_vec(b, at + 3, r.pos)
 		_half(b, at + 15, r.vel)
 		b.encode_half(at + 21, r.yaw)
@@ -59,7 +59,7 @@ static func read_snap(b: PackedByteArray) -> Dictionary:
 	var rows := {}
 	for i in b.decode_u8(12):
 		var at := 13 + ROW * i
-		rows[b.decode_u8(at)] = {life = b.decode_u8(at + 1), flags = b.decode_u8(at + 2), pos = _get_vec(b, at + 3), vel = _get_half(b, at + 15),
+		rows[b.decode_u8(at)] = {life = b.decode_u8(at + 1), flags = b.decode_u8(at + 2) & 15, kind = b.decode_u8(at + 2) >> 4, pos = _get_vec(b, at + 3), vel = _get_half(b, at + 15),
 			yaw = b.decode_half(at + 21), charge = b.decode_u8(at + 23) / 255.0, aim = _get_half(b, at + 24), lean = b.decode_half(at + 30)}
 	return {clock = b.decode_double(0), left = b.decode_float(8), rows = rows}
 

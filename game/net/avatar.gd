@@ -12,6 +12,7 @@ const MAX_HEALTH := 100.0
 const BOLT_DAMAGE := 10.0 # лазер бота ранит человека так же, как в одиночной игре
 const GUESS := 0.05 # сек: сколько вести тело по инерции, пока нет свежего пакета
 
+var kind := Body.Kind.GUNNER # внешность, задать до добавления в сцену
 var alive := true
 var dead: bool:
 	get: return not alive
@@ -43,6 +44,7 @@ func _ready() -> void:
 	col.position.y = 0.6
 	add_child(col)
 	add_child(_body)
+	_body.kind = kind
 	_body.setup(self, yaw)
 	parts = _body.parts
 	spot = global_position

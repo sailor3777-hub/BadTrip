@@ -1,5 +1,5 @@
 extends "res://weapons/gun_model.gd"
-## М-4: планка сверху, ребристое цевьё, высокая мушка, раздвижной приклад.
+## М-4: планка сверху, ребристое цевьё, высокая мушка, раздвижной приклад, голографический коллиматор.
 
 
 func _init() -> void:
@@ -31,11 +31,16 @@ func _init() -> void:
 	_bar(self, [-40, -8, -30, -7, -20, -5], 5, 3, 1, small, -13.6)
 	_rod(self, Vector2(-40, -8), -13.6, 4.6, 3.4, true, small)
 	_box(self, -106, 43, -84, 50, 38, 1.6, small) # рукоятка взведения
-	# Целик на планке.
-	_box(self, -78, 56, -58, 62, 19, 1.4, small)
-	for w: float in [-6.6, 6.6]:
-		_box(self, -76, 60, -66, 76, 5.6, 1.2, small, w)
-		_rod(self, Vector2(-76.4, 73), w, 1.4, 1.0, false, dot)
+	_box(self, -78, 56, -44, 63, 19, 1.4, small) # целик сложен: вместо него коллиматор
+	# Коллиматор: корпус на планке и стекло под козырьком.
+	_box(self, -28, 55, 68, 64, 27, 1.6, small)
+	_poly(self, [-30, 62, 70, 62, 72, 68, 70, 82, 62, 85, -22, 85, -30, 78], 36, 3.4, black)
+	for w: float in [-15.0, 15.0]:
+		_rod(self, Vector2(-6, 60), w, 4.6, 5, true, small)
+		_rod(self, Vector2(46, 60), w, 4.6, 5, true, small)
+	for w: float in [-7.0, 7.0]:
+		_rod(self, Vector2(-30.4, 72), w, 3.6, 2.4, false, small) # кнопки яркости
+	_window(Vector2(34, 107), Vector2(25, 22), 5, 3.6, 40, black, {"ring": 0.026})
 	# Цевьё.
 	_rod(self, Vector2(129, 30), 0, 26, 10, false, small)
 	_poly(self, [130, 8, 292, 9, 300, 14, 300, 46, 292, 51, 130, 52], 45, 15, plastic)
@@ -47,12 +52,12 @@ func _init() -> void:
 	_rod(self, Vector2(386, 30), 0, 7.8, 180, false, black)
 	# Мушка треугольником.
 	_box(self, 326, 18, 364, 42, 19, 3, black)
-	_bar(self, [330, 40, 338, 64, 344, 82], 6, 9, 1.6, black)
-	_bar(self, [362, 40, 354, 64, 348, 82], 6, 9, 1.6, black)
+	_bar(self, [330, 40, 338, 60, 344, 75], 6, 9, 1.6, black)
+	_bar(self, [362, 40, 354, 60, 348, 75], 6, 9, 1.6, black)
 	for w: float in [-7.0, 7.0]:
-		_box(self, 340, 78, 351, 94, 3, 0.8, black, w)
-	_box(self, 344, 78, 347, 91, 2.4, 0.5, small)
-	_rod(self, Vector2(343.4, 90), 0, 1.5, 1.2, false, dot)
+		_box(self, 340, 73, 351, 87, 3, 0.8, black, w)
+	_box(self, 344, 73, 347, 84, 2.4, 0.5, small)
+	_rod(self, Vector2(343.4, 83), 0, 1.5, 1.2, false, dot)
 	_rod(self, Vector2(480, 30), 0, 11, 36, false, small)
 	for i in 4:
 		_box(self, 472 + i * 0.01, 28.4, 492, 31.6, 1.0, 0.2, dark, [-10.8, 10.8][i % 2])
