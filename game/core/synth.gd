@@ -35,6 +35,34 @@ static func shot(p := {}) -> AudioStreamWAV:
 	return _wav(out)
 
 
+## Гермоворота: шипение воздуха, гул привода и лязг в конце хода.
+static func door() -> AudioStreamWAV:
+	const HZ := 22050
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 64
+	var out := PackedFloat32Array()
+	out.resize(int(HZ * 0.6))
+	var low := 0.0
+	var slow := 0.0
+	var phase := 0.0
+	for i in out.size():
+		var t := float(i) / HZ
+		var noise := rng.randf_range(-1.0, 1.0)
+		low += (noise - low) * 0.5
+		slow += (low - slow) * 0.12
+		phase += TAU * (70.0 + 60.0 * minf(t / 0.3, 1.0)) / HZ
+		var run := minf(t / 0.02, 1.0) * clampf((0.34 - t) / 0.06, 0.0, 1.0)
+		out[i] = (low - slow) * 1.1 * minf(t / 0.008, 1.0) * exp(-t * 8.0) + (sin(phase) + 0.4 * sin(phase * 3.0)) * 0.16 * run
+	var start := int(HZ * 0.31)
+	_ring(out, start, HZ, [[180.0, 0.34, 28.0], [430.0, 0.24, 34.0], [1180.0, 0.14, 45.0], [2300.0, 0.07, 60.0]], 1.0, 1.0, rng)
+	for i in range(start, out.size()):
+		var t := float(i - start) / HZ
+		out[i] += rng.randf_range(-1.0, 1.0) * 0.5 * exp(-t * 300.0)
+	for i in out.size():
+		out[i] = tanh(out[i]) * 0.8
+	return _wav(out, HZ)
+
+
 ## Металлический щелчок. times: моменты ударов в секундах.
 static func clicks(times: Array, freq: float, ring: float, loud: float) -> AudioStreamWAV:
 	var rng := RandomNumberGenerator.new()

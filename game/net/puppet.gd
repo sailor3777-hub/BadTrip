@@ -26,6 +26,7 @@ var _voice := {}
 
 
 func _ready() -> void:
+	add_to_group("fighters") # перед ними открываются ворота
 	collision_layer = Gunner.BODY_LAYER
 	collision_mask = 0
 	var shape := CylinderShape3D.new()

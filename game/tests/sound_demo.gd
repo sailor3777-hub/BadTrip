@@ -48,16 +48,16 @@ func _ready() -> void:
 		await part("прыжки", Vector3(0, 0.02, 24), 0.0, ["jump", "forward"], 2.4)
 		await part("контейнер", Vector3(22, 4.02, -28.5), PI / 2 + 0.0, ["forward"], 0.75)
 		await part("контейнер", Vector3(16, 4.02, -28.5), -PI / 2, ["forward"], 0.75)
-		await part("решётка в яме", Vector3(-5, -2.98, -11), -PI / 2, ["forward"], 1.6)
+		await part("решётка у причала", Vector3(-22.5, -13.98, -12.5), PI, ["forward"], 0.8)
 		await part("ящик", Vector3(-20, 1.22, 19.6), 0.0, ["forward"], 0.25)
 		await walk("чужой пробегает рядом", Vector3(0, 0.02, 24), 0.0, Vector3(-9, 0, 19), Vector3(9, 0, 19), 5.0)
-		await walk("чужой в яме, за краем палубы", Vector3(0, 0.02, 6), 0.0, Vector3(-5, -3, -8.5), Vector3(5, -3, -8.5), 5.0)
+		await walk("чужой внизу, под палубой", Vector3(0, 0.02, 6), 0.0, Vector3(-5, -14, 4), Vector3(5, -14, 4), 5.0)
 		await walk("так же далеко, но открыто", Vector3(0, 0.02, 24), 0.0, Vector3(-7, 0, 9.5), Vector3(7, 0, 9.5), 5.0)
 	await shots("бот стреляет рядом", Vector3(0, 0.02, 24), Vector3(0, 0, 19), "")
 	await shots("бот стреляет далеко", Vector3(0, 0.02, 24), Vector3(0, 0, -1), "")
-	await shots("бот стреляет в яме", Vector3(0, 0.02, 10), Vector3(0, -3, -8.5), "")
+	await shots("бот стреляет внизу", Vector3(0, 0.02, 10), Vector3(0, -14, 4), "")
 	await shots("чужой АК далеко", Vector3(0, 0.02, 24), Vector3(0, 0, -1), "gun")
-	await shots("чужой АК в яме", Vector3(0, 0.02, 10), Vector3(0, -3, -8.5), "gun")
+	await shots("чужой АК внизу", Vector3(0, 0.02, 10), Vector3(0, -14, 4), "gun")
 	mark("выстрел")
 	p.weapon.pull_trigger()
 	await wait(2.0)
@@ -100,7 +100,7 @@ func bullets() -> void:
 	var fx: Node3D = p.weapon.fx
 	for row: Array in [
 		["палуба", Vector3(0, 0.02, 28), 0.0, -0.35], ["стена в 4 м", Vector3(0, 0.02, 28), PI, 0.0], ["контейнер", Vector3(19.5, 0.02, 2), PI, 0.0],
-		["ящик", Vector3(11.5, 0.02, 25), 0.0, -0.1], ["решётка", Vector3(-3, -2.98, -8.5), 0.0, -0.6], ["стена в 40 м", Vector3(0, 0.02, 8), PI, 0.15],
+		["ящик", Vector3(11.5, 0.02, 25), 0.0, -0.1], ["решётка", Vector3(-22.5, -13.98, -8.5), 0.0, -0.6], ["стена в 40 м", Vector3(0, 0.02, 8), PI, 0.15],
 	]:
 		await part("место", row[1], row[2], [], 0.1)
 		p.pitch = row[3]

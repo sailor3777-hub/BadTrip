@@ -101,7 +101,7 @@ void fragment() {
 	float worn = fine.g * 0.5 + big * 0.5;
 
 	if (top && deck_lines && n.y > 0.5) {
-		float pit = min(box2(wpos.xz, vec2(-6.0, -13.0), vec2(6.0, -4.0)), box2(wpos.xz, vec2(5.0, -10.0), vec2(15.0, -7.0)));
+		float pit = box2(wpos.xz, vec2(-6.0, -13.0), vec2(12.0, -4.0));
 		float hazard = band(pit - 0.24, 0.20);
 		float lane = band(abs(wpos.x) - 4.6, 0.07) * step(-2.6, wpos.z) * step(wpos.z, 30.0);
 		float keep = 1.0 - smoothstep(0.58, 0.70, worn + (fine.r - 0.5) * 0.3) * 0.85;

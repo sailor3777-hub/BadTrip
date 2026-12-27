@@ -168,21 +168,57 @@ func case_ramps() -> void:
 	check("крутая рампа: %.2f, ждём 3" % top, top > 2.95 and top < 4.0)
 
 
+## Рампа в нижний ангар: вниз и вверх без спотыканий, проём 9 м бегом не перепрыгнуть, упавший выходит.
 func case_pit() -> void:
-	place(Vector3(0, -2.95, -8.5))
-	p.yaw = -PI / 2
-	hold("forward")
-	await ticks(200)
-	check("вышел из ямы: %.2f" % p.global_position.y, absf(p.global_position.y) < 0.05)
-	place(Vector3(0, 0.05, 6))
-	p.yaw = 0.0
-	var fell := false
-	for i in 320:
-		if p.global_position.z < -3.6:
-			hold("jump")
-		await ticks(1)
-		fell = fell or p.global_position.y < -1.0
-	check("обычным бегом яма не перепрыгивается", fell)
+	for row: Array in [["вниз", Vector3(16, 0.05, -8.5), PI / 2, -20.0, -14.0], ["вверх", Vector3(-21, -13.95, -8.5), -PI / 2, 15.0, 0.0]]:
+		drop_all()
+		place(row[1])
+		p.yaw = row[2]
+		hold("forward")
+		var slow := 99.0
+		var air := 0
+		var worst_air := 0
+		var top := -99.0
+		var goal: float = row[3]
+		for i in 700:
+			await ticks(1)
+			if i > 40:
+				slow = minf(slow, p.horizontal_speed())
+				air = 0 if p.is_on_floor() else air + 1
+				worst_air = maxi(worst_air, air)
+				top = maxf(top, p.global_position.y)
+			if (p.global_position.x - goal) * signf(goal - row[1].x) > 0.0:
+				break
+		drop_all()
+		await ticks(40)
+		check("%s: дошёл до %s" % [row[0], p.global_position], absf(p.global_position.y - row[4]) < 0.05 and absf(p.global_position.x - goal) < 3.0)
+		check("%s: минимум %.1f м/с, в воздухе подряд %d тиков, выше всего %.2f" % [row[0], slow, worst_air, top], slow > 8.5 and worst_air < 30 and top < 0.6)
+	for x: float in [-4.0, 0.0, 4.0]:
+		drop_all()
+		place(Vector3(x, 0.05, 6))
+		p.yaw = 0.0
+		hold("forward")
+		var low := 0.0
+		for i in 320:
+			if p.global_position.z < -3.6 and low >= -1.0:
+				hold("jump")
+			await ticks(1)
+			low = minf(low, p.global_position.y)
+			if low < -1.0: # провалился: клавиши отпущены, иначе уйдёт под плиту мимо рампы
+				drop_all()
+		drop_all()
+		await ticks(60)
+		var ramp_y := -14.0 + (x + 18.0) * 14.0 / 30.0
+		check("x %.0f: обычным бегом не перепрыгнуть, упал на рампу: %s" % [x, p.global_position], low < -1.0 and p.global_position.z > -13.0 and p.global_position.z < -4.0 and absf(p.global_position.y - ramp_y) < 0.3)
+		p.yaw = -PI / 2
+		hold("forward")
+		for i in 500:
+			await ticks(1)
+			if p.global_position.x > 14.0:
+				break
+		drop_all()
+		await ticks(30)
+		check("вышел по рампе: %s" % p.global_position, p.global_position.x > 13.0 and absf(p.global_position.y) < 0.05)
 
 
 func case_crouch() -> void:
@@ -1115,7 +1151,7 @@ func case_walls() -> void:
 		p.velocity = Basis(Vector3.UP, p.yaw) * Vector3(0, 0, -40) + Vector3.UP * 30.0
 		await ticks(90)
 		var q := p.global_position
-		var inside := absf(q.x) < 24.0 and absf(q.z) < 32.0 and q.y > -3.1 and q.y < 14.0
+		var inside := absf(q.x) < 24.0 and absf(q.z) < 32.0 and q.y > -14.1 and q.y < 14.0 # через проём можно в нижний ангар
 		if not inside:
 			check("вылетел из комнаты: %s" % q, false)
 	check("16 ударов в стены на 40 м/с", ok)
@@ -1151,7 +1187,7 @@ func case_steps() -> void:
 	drop_all()
 	await ticks(120)
 	check("прыжок: отрывов %d, приземлений %d" % [count.call("jump"), count.call("land")], count.call("jump") == 1 and count.call("land") == 1)
-	for row: Array in [[Vector3(19, 4.6, -24), "container"], [Vector3(0, -2.4, -6), "grate"], [Vector3(11.5, 2.4, 19), "crate"]]:
+	for row: Array in [[Vector3(19, 4.6, -24), "container"], [Vector3(-22.5, -13.4, -8.5), "grate"], [Vector3(11.5, 2.4, 19), "crate"]]:
 		place(row[0])
 		log.clear()
 		await ticks(90)
@@ -1186,7 +1222,7 @@ func case_sound_walls() -> void:
 ## Пуля звучит тем, во что попала, а свистит только мимо уха.
 func case_bullet_sounds() -> void:
 	var fx: Node3D = p.weapon.fx
-	for row: Array in [[Vector3(0, 1, 32), Vector3.FORWARD, "deck"], [Vector3(19.5, 1, 5), Vector3.FORWARD, "container"], [Vector3(11.5, 1, 21), Vector3.BACK, "crate"], [Vector3(-3, -3, -8.5), Vector3.UP, "grate"]]:
+	for row: Array in [[Vector3(0, 1, 32), Vector3.FORWARD, "deck"], [Vector3(19.5, 1, 5), Vector3.FORWARD, "container"], [Vector3(11.5, 1, 21), Vector3.BACK, "crate"], [Vector3(-22.5, -14, -8.5), Vector3.UP, "grate"]]:
 		seed(3) # без случайного рикошета
 		fx.impact(row[0], row[1])
 		check("попал в %s: %s" % [row[2], fx.last_knock], fx.last_knock == row[2])
@@ -1272,6 +1308,173 @@ func case_hero_saved() -> void:
 		Rules.load_net(FILE)
 		check("hero=%s: стрелок, имя и адрес целы" % bad, Rules.hero == 0 and Rules.nick == "ИМЯ" and Rules.address == "адрес")
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(FILE))
+
+
+## Коридор второго этажа: пройти насквозь, ворота, окна и дорога для ботов.
+func case_corridor() -> void:
+	var doors := get_tree().get_nodes_in_group("doors")
+	var left: Node3D = doors[0]
+	var right: Node3D = doors[1]
+	var space := p.get_world_3d().direct_space_state
+	var blocked := func(from: Vector3, to: Vector3) -> bool:
+		return not space.intersect_ray(PhysicsRayQueryParameters3D.create(from, to, 1)).is_empty()
+	var through := func(x: float, y: float) -> bool: return blocked.call(Vector3(x, y, -30), Vector3(x, y, -35))
+	check("пока никого нет, ворота закрыты", doors.size() == 2 and doors.all(func(d: Node) -> bool: return d.open_amount == 0.0))
+	check("закрытые держат луч", through.call(-19.0, 4.5) and through.call(19.0, 5.5))
+	check("окна не пропускают луч", through.call(-8.0, 5.0) and through.call(8.0, 5.0) and through.call(-5.0, 6.0))
+	# Проход у стены внизу цел, и боец под мостиком ворота не открывает.
+	place(Vector3(-23.5, 0.05, -31))
+	p.yaw = -PI / 2
+	hold("forward")
+	var opened := 0.0
+	for i in 110:
+		await ticks(1)
+		opened = maxf(opened, left.open_amount)
+	drop_all()
+	check("под мостиком прошёл до x %.1f, ворота не открылись" % p.global_position.x, p.global_position.x > -16.0 and opened == 0.0)
+	place(Vector3(-19, 3.05, -22))
+	p.yaw = 0.0
+	hold("forward")
+	for i in 300:
+		await ticks(1)
+		if p.global_position.z < -34.3:
+			break
+	check("с оранжевой в коридор: %s" % p.global_position, p.global_position.z < -34.0 and absf(p.global_position.y - 3.0) < 0.05)
+	check("левые ворота открыты, правые нет", left.open_amount == 1.0 and right.open_amount == 0.0)
+	drop_all()
+	await ticks(30)
+	p.yaw = -PI / 2
+	hold("forward")
+	for i in 600:
+		await ticks(1)
+		if p.global_position.x > 18.6:
+			break
+	drop_all()
+	await ticks(30)
+	check("по коридору и на площадку: %s" % p.global_position, p.global_position.x > 18.0 and p.global_position.x < 20.5 and absf(p.global_position.y - 4.0) < 0.05)
+	check("левые закрылись за спиной, правые открыты", left.open_amount == 0.0 and right.open_amount == 1.0)
+	p.yaw = PI
+	hold("forward")
+	for i in 300:
+		await ticks(1)
+		if p.global_position.z > -24.0:
+			break
+	drop_all()
+	check("вышел на бирюзовую: %s" % p.global_position, p.global_position.z > -25.0 and absf(p.global_position.y - 4.0) < 0.05)
+	await ticks(240)
+	check("после ухода обе закрыты", left.open_amount == 0.0 and right.open_amount == 0.0 and through.call(19.0, 5.5))
+	# Распрыжечная скорость: ворота успевают, удара нет.
+	place(Vector3(-19, 3.05, -18))
+	p.yaw = 0.0
+	p.velocity = Vector3(0, 0, -20)
+	var slowest := 99.0
+	for i in 200:
+		p.velocity.z = -20.0
+		await ticks(1)
+		slowest = minf(slowest, -p.get_real_velocity().z)
+		if p.global_position.z < -35.0:
+			break
+	check("на 20 м/с влетел без удара: z %.1f, минимум %.1f" % [p.global_position.z, slowest], p.global_position.z < -35.0 and slowest > 19.0)
+	# Дороги: через каждый вход свой путь, и с пола ангара тоже.
+	var map := p.get_world_3d().navigation_map
+	for row: Array in [[Vector3(-19, 3, -24), Vector3(-19, 3, -37), -19.0], [Vector3(19, 4, -24), Vector3(19, 4, -35), 19.0], [Vector3(0, 0, 10), Vector3(0, 3, -38), NAN]]:
+		var path := NavigationServer3D.map_get_path(map, row[0], row[1], true)
+		var end: Vector3 = path[-1] if not path.is_empty() else Vector3.INF
+		var cross := NAN
+		for i in path.size() - 1:
+			if path[i].z >= -32.5 and path[i + 1].z < -32.5:
+				cross = lerpf(path[i].x, path[i + 1].x, (path[i].z + 32.5) / (path[i].z - path[i + 1].z))
+		var here := end.distance_to(row[1]) < 1.0 and (absf(absf(cross) - 19.0) < 1.6 if is_nan(row[2]) else absf(cross - row[2]) < 1.6)
+		check("путь %s -> %s через x %.1f" % [row[0], row[1], cross], here)
+	# Бот сам проходит оба входа.
+	p.health = 1e9
+	for row: Array in [[Vector3(-19, 3.05, -20), Vector3(-19, 3.05, -40)], [Vector3(19, 4.05, -20), Vector3(19, 3.05, -40)]]:
+		place(row[1])
+		var g: Node3D = director.spawn_at(row[0])
+		await ticks(10)
+		var deep := 0.0
+		for i in 900:
+			g.state = g.State.HUNT
+			g._lost_for = 0.0
+			await ticks(1)
+			deep = minf(deep, g.global_position.z)
+			if deep < -34.5:
+				break
+		check("бот вошёл в коридор: z %.1f" % deep, deep < -34.5)
+		g.queue_free()
+		await ticks(5)
+
+
+## Нижний ангар: обход по краю, стены и ворота держат, дороги вниз и вверх для людей и ботов.
+func case_lower_hall() -> void:
+	place(Vector3(-21, -13.95, -29))
+	await ticks(20)
+	var low := 0.0
+	var high := -99.0
+	var missed := 0
+	for goal: Vector2 in [Vector2(21, -29), Vector2(21, 29), Vector2(-21, 29), Vector2(-21, -29)]:
+		hold("forward")
+		var reached := false
+		for i in 900:
+			var to := goal - Vector2(p.global_position.x, p.global_position.z)
+			if to.length() < 1.0:
+				reached = true
+				break
+			p.yaw = atan2(-to.x, -to.y)
+			await ticks(1)
+			low = minf(low, p.global_position.y)
+			high = maxf(high, p.global_position.y)
+		missed += int(not reached)
+		drop_all()
+		await ticks(20)
+	check("обошёл ангар по краю: не дошёл до %d углов, высота %.2f..%.2f" % [missed, low, high], missed == 0 and low > -14.05 and high < -13.9)
+	for z: float in [-24.5, -8.5, 7.5, 23.5]:
+		for dz: float in [-3.0, 0.0]:
+			place(Vector3(-20, -13.95, z + dz))
+			p.yaw = PI / 2
+			hold("forward")
+			await ticks(80)
+			drop_all()
+			check("ворота держат: z %.1f, x %.2f" % [z + dz, p.global_position.x], p.global_position.x > -23.5 and p.global_position.x < -23.0)
+	var out := []
+	for from: Vector3 in [Vector3(0, -13.95, 14), Vector3(0, -13.95, -22)]:
+		for i in 16:
+			place(from)
+			p.yaw = TAU * i / 16.0
+			p.velocity = Basis(Vector3.UP, p.yaw) * Vector3(0, 0, -40) + Vector3.UP * 30.0
+			await ticks(120)
+			var q := p.global_position
+			if absf(q.x) > 24.0 or absf(q.z) > 32.0 or q.y < -14.05 or q.y > -3.0:
+				out.append(q)
+	check("40 м/с в стены и потолок: вылетов %s" % [out], out.is_empty())
+	var map := p.get_world_3d().navigation_map
+	for row: Array in [[Vector3(15, 0, -8.5), Vector3(-20, -14, -8.5)], [Vector3(-20, -14, -8.5), Vector3(15, 0, -8.5)], [Vector3(0, 0, 20), Vector3(10, -14, 20)], [Vector3(-10, -14, -20), Vector3(-19, 3, -24)]]:
+		var path := NavigationServer3D.map_get_path(map, row[0], row[1], true)
+		check("путь %s -> %s: точек %d" % [row[0], row[1], path.size()], path.size() > 1 and path[0].distance_to(row[0]) < 1.0 and path[-1].distance_to(row[1]) < 1.0)
+	var hidden := 0
+	seed(5)
+	for i in 3000:
+		var q := NavigationServer3D.map_get_random_point(map, 1, true)
+		hidden += int(q.y < -13.0 and q.x > -13.0 and q.x < 11.5 and q.z > -12.5 and q.z < -4.5)
+	check("внутри рампы мест для ботов нет: %d" % hidden, hidden == 0)
+	p.health = 1e9
+	for row: Array in [["спустился", Vector3(15, 0.05, -8.5), Vector3(10, -13.95, 20), -13.8, -1.0], ["поднялся с юга", Vector3(10, -13.95, 20), Vector3(0, 0.05, 20), -0.1, 1.0], ["поднялся с севера", Vector3(10, -13.95, -24), Vector3(0, 0.05, -18), -0.1, 1.0], ["поднялся от ворот", Vector3(-20, -13.95, 2), Vector3(0, 0.05, 20), -0.1, 1.0]]:
+		place(row[2])
+		var g: Node3D = director.spawn_at(row[1])
+		await ticks(10)
+		var done := false
+		var y := 0.0
+		for i in 3600: # снизу наверх в обход рампы метров сто
+			g.state = g.State.HUNT
+			g._lost_for = 0.0
+			await ticks(1)
+			y = g.global_position.y
+			done = (y - row[3]) * row[4] > 0.0
+			if done:
+				break
+		check("бот %s: %.2f" % [row[0], y], done)
+		g.queue_free()
+		await ticks(5)
 
 
 func place(pos: Vector3) -> void:

@@ -86,6 +86,7 @@ static var _streams := {}
 
 func _ready() -> void:
 	add_to_group("enemies")
+	add_to_group("fighters")
 	collision_layer = BODY_LAYER
 	collision_mask = 1
 	floor_max_angle = deg_to_rad(46.0)

@@ -21,9 +21,9 @@ func _ready() -> void:
 	hum.volume_db = HUM_DB
 	hum.autoplay = true
 	add_child(hum)
-	for pos: Vector3 in [Vector3(-23, 7, 20), Vector3(23, 7, -2), Vector3(-4, 9, -31)]:
+	for pos: Vector3 in [Vector3(-23, 7, 20), Vector3(23, 7, -2), Vector3(-4, 9, -31), Vector3(23, -6, 18), Vector3(23, -6, -20)]:
 		_spot(_bank.vent, pos, 5.0, -10.0, 26.0)
-	for pos: Vector3 in [Vector3(-4, -2, -8.5), Vector3(4, -2, -8.5)]:
+	for pos: Vector3 in [Vector3(-3, -1.5, -12.5), Vector3(5, -1.5, -4.5)]:
 		_spot(_bank.buzz, pos, 2.5, -16.0, 14.0)
 	_creak.unit_size = 30.0
 	_creak.volume_db = -21.0

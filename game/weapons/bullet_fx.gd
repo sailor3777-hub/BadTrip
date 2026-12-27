@@ -53,9 +53,11 @@ static func bank() -> Dictionary:
 
 
 func impact(pos: Vector3, normal: Vector3) -> void:
-	_add_hole(pos, normal)
+	var hit := _struck(pos, normal)
+	if not hit is AnimatableBody3D: # на створке ворот дырка повисла бы в воздухе
+		_add_hole(pos, normal)
 	sparks(pos, normal)
-	var surface := _surface(pos, normal)
+	var surface: String = hit.get_meta("surface", "deck") if hit else "deck"
 	_knock(surface, pos + normal * 0.1, -7.0 if surface in ["grate", "container"] else -3.0)
 	if surface != "crate" and randf() < RICOCHET:
 		_knock("ricochet", pos + normal * 0.6, -9.0)
@@ -101,10 +103,10 @@ func _knock(kind: String, pos: Vector3, db: float) -> void:
 	Sound.play(a, randf_range(0.92, 1.08))
 
 
-func _surface(pos: Vector3, normal: Vector3) -> String:
+func _struck(pos: Vector3, normal: Vector3) -> Object:
 	var q := PhysicsRayQueryParameters3D.create(pos + normal * 0.05, pos - normal * 0.05, 1)
 	var hit := get_world_3d().direct_space_state.intersect_ray(q)
-	return hit.collider.get_meta("surface", "deck") if hit else "deck"
+	return hit.collider if hit else null
 
 
 func sparks(pos: Vector3, normal: Vector3) -> void:

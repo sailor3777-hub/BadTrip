@@ -7,6 +7,9 @@ const TEXTURES := "res://world/textures/"
 
 const Ambience = preload("res://world/ambience.gd")
 const Medkit = preload("res://world/medkit.gd")
+const Door = preload("res://world/door.gd")
+const DockGate = preload("res://world/dock_gate.gd")
+const GLASS := preload("res://world/glass.gdshader")
 
 ## Размер одного повтора текстуры, м.
 const TILES := {
@@ -17,22 +20,42 @@ const COLD := Color(0.93, 0.96, 1.0)
 const WARM := Color(1.0, 0.62, 0.30)
 const ALARM := Color(1.0, 0.16, 0.06)
 const WORLD_LAYER := 1 << 8 # по этому слою ложатся надписи: на врагов и руки не попадают
+# Свет без теней не должен пробивать плиту: коробки этажей на своих слоях.
+const UPPER_LAYER := 1 << 9
+const LOWER_LAYER := 1 << 10
+const UPPER_MASK := 0xFFFFF & ~(LOWER_LAYER | WORLD_LAYER)
+const LOWER_MASK := 0xFFFFF & ~(UPPER_LAYER | WORLD_LAYER)
+## Нижний ангар: пол на -14 (период текстуры стен), рампа вниз на всю ширину проёма.
+const LOWER_FLOOR := -14.0
+const RAMP_FOOT := -18.0 # x, где рампа касается нижнего пола
+const RAMP_TOP := 12.0
+const DOCKS: Array[float] = [-24.5, -8.5, 7.5, 23.5] # середины причальных ворот по z
 
 static var bare := false # серверу картинка не нужна
 static var _textures := {}
 
+var _layer := UPPER_LAYER # на этот слой ложатся новые коробки
+var _wall_mat: ShaderMaterial
+
 
 func _ready() -> void:
 	_build_shell()
-	_build_pit()
+	_build_lower()
 	_build_platforms()
 	_build_jump_blocks()
 	_build_crouch_course()
+	_build_corridor()
 	_build_navigation()
 	for pos: Vector3 in [Vector3(-13.5, 0, 12), Vector3(17, 0, 1), Vector3(-9, 0, -30), Vector3(21, 4, -28)]:
 		var kit := Medkit.new()
 		kit.position = pos
 		add_child(kit)
+	# Ворота тоже после запекания: в навигацию створки не попадают.
+	for pos: Vector3 in [Vector3(-19, 3, -32.5), Vector3(19, 4, -32.5)]:
+		var door := Door.new()
+		door.position = pos
+		door.bare = bare
+		add_child(door)
 	if not bare:
 		_build_light()
 		_build_signs()
@@ -42,27 +65,145 @@ func _ready() -> void:
 func _build_shell() -> void:
 	var floor_mat := _material("trench", "deck", {deck_lines = true, light_color = ALARM, light_power = 5.0, pulse = 0.35})
 	var wall_mat := _material("hull", "ceiling", {side_fit = false, ceiling = true, light_color = COLD, light_power = 3.5})
-	# Пол из кусков вокруг ямы и выезда из неё.
-	_box(Vector3(-24, -3, -4), Vector3(24, 0, 32), floor_mat)
-	_box(Vector3(-24, -3, -32), Vector3(24, 0, -13), floor_mat)
-	_box(Vector3(-24, -3, -13), Vector3(-6, 0, -4), floor_mat)
-	_box(Vector3(6, -3, -13), Vector3(24, 0, -10), floor_mat)
-	_box(Vector3(6, -3, -7), Vector3(24, 0, -4), floor_mat)
-	_box(Vector3(15, -3, -10), Vector3(24, 0, -7), floor_mat)
+	_wall_mat = wall_mat
+	# Плита между этажами из кусков вокруг проёма вниз.
+	_slab(Vector3(-24, -3, -4), Vector3(24, 0, 32), floor_mat)
+	_slab(Vector3(-24, -3, -32), Vector3(24, 0, -13), floor_mat)
+	_slab(Vector3(-24, -3, -13), Vector3(-6, 0, -4), floor_mat)
+	_slab(Vector3(12, -3, -13), Vector3(24, 0, -4), floor_mat)
 	# Стены и потолок.
 	_box(Vector3(-25, -3, -33), Vector3(-24, 14, 33), wall_mat)
 	_box(Vector3(24, -3, -33), Vector3(25, 14, 33), wall_mat)
-	_box(Vector3(-24, -3, -33), Vector3(24, 14, -32), wall_mat)
+	_build_north_wall(wall_mat)
 	_box(Vector3(-24, -3, 32), Vector3(24, 14, 33), wall_mat)
 	_box(Vector3(-25, 14, -33), Vector3(25, 15, 33), wall_mat)
 
 
-## Яма 9 м: обычным бегом не перепрыгнуть, нужен разгон распрыжкой.
-func _build_pit() -> void:
-	var mat := _material("trench", "grate", {light_color = ALARM, light_power = 2.5, pulse = 0.35})
-	var ramp := _material("trench", "deck", {edge_paint = 0.12, light_color = ALARM, light_power = 5.0, pulse = 0.35})
-	_box(Vector3(-6, -4, -13), Vector3(15, -3, -4), mat)
-	_wedge(Vector3(6, -3, -10), Vector3(15, 0, -7), Vector3.RIGHT, ramp)
+## Северная стена из кусков: проёмы под ворота и окна в коридор.
+func _build_north_wall(mat: Material) -> void:
+	# Подоконники и пороги без потолочных ламп: куски у проёмов сверху гладкие.
+	var sill := _material("hull", "deck", {side_fit = false, light_color = COLD, light_power = 3.5})
+	# Проёмы: левый край, правый край, низ, верх.
+	var x := -24.0
+	for hole: Array in [[-20.5, -17.5, 3.0, 6.2], [-11.5, -4.5, 4.0, 6.6], [4.5, 11.5, 4.0, 6.6], [17.5, 20.5, 4.0, 7.2]]:
+		_box(Vector3(x, -3, -33), Vector3(hole[0], 14, -32), mat)
+		_box(Vector3(hole[0], -3, -33), Vector3(hole[1], hole[2], -32), sill)
+		_box(Vector3(hole[0], hole[3], -33), Vector3(hole[1], 14, -32), sill)
+		x = hole[1]
+	_box(Vector3(x, -3, -33), Vector3(24, 14, -32), mat)
+
+
+## Коридор второго этажа за северной стеной: пол на 3 м, ворота с платформ, окна в ангар.
+func _build_corridor() -> void:
+	var deck := _material("hull", "deck", {side_fit = false, light_color = COLD, light_power = 3.5})
+	var hull := _material("hull", "ceiling", {side_fit = false, ceiling = true, light_color = COLD, light_power = 3.5})
+	var steel := _material("deck", "deck", {edge_paint = 0.14, edge_wear = 0.6})
+	_box(Vector3(-24, 2, -42), Vector3(24, 3, -33), deck)
+	# Стены и крыша выше коробки навигации: иначе на крыше появится остров проходимости.
+	_box(Vector3(-25, 2, -43), Vector3(25, 11, -42), hull)
+	_box(Vector3(-25, 2, -42), Vector3(-24, 11, -33), hull)
+	_box(Vector3(24, 2, -42), Vector3(25, 11, -33), hull)
+	_box(Vector3(-24, 8, -42), Vector3(24, 11, -33), hull)
+	# Мостики через проход у стены.
+	_box(Vector3(-20.5, 2.7, -32), Vector3(-17.5, 3, -30), steel)
+	_box(Vector3(17.5, 3.7, -32), Vector3(20.5, 4, -30), steel)
+	# Площадка у правых ворот и пологий съезд с неё.
+	_box(Vector3(17, 3, -36), Vector3(21, 4, -33), steel)
+	_wedge(Vector3(13, 3, -36), Vector3(17, 4, -33), Vector3.RIGHT, steel)
+	for x: float in [-8.0, 8.0]:
+		_window(Vector3(x - 3.5, 4, -32.5), Vector3(x + 3.5, 6.6, -32.5))
+
+
+## Окно из бронестекла: не пройти и не прострелить. a и b: углы проёма по середине стены.
+func _window(a: Vector3, b: Vector3) -> void:
+	var size := b - a + Vector3(0, 0, 0.1)
+	var body := StaticBody3D.new()
+	body.position = (a + b) * 0.5
+	var shape := BoxShape3D.new()
+	shape.size = size
+	var col := CollisionShape3D.new()
+	col.shape = shape
+	body.add_child(col)
+	add_child(body)
+	if bare:
+		return
+	var glass := ShaderMaterial.new()
+	glass.shader = GLASS
+	_view(body, Vector3.ZERO, size, glass)
+	var steel := StandardMaterial3D.new()
+	steel.albedo_color = Color(0.30, 0.33, 0.36)
+	steel.metallic = 0.8
+	steel.roughness = 0.4
+	for side: float in [-1.0, 1.0]:
+		_view(body, Vector3(side * (size.x * 0.5 - 0.06), 0, 0), Vector3(0.12, size.y, 0.24), steel)
+		_view(body, Vector3(0, side * (size.y * 0.5 - 0.06), 0), Vector3(size.x - 0.24, 0.12, 0.24), steel)
+	_view(body, Vector3.ZERO, Vector3(0.1, size.y - 0.24, 0.2), steel)
+
+
+## Только вид, без тела и тени.
+func _view(parent: Node3D, pos: Vector3, size: Vector3, mat: Material) -> void:
+	var mesh := BoxMesh.new()
+	mesh.size = size
+	var mi := MeshInstance3D.new()
+	mi.mesh = mesh
+	mi.material_override = mat
+	mi.position = pos
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(mi)
+
+
+## Нижний ангар и рампа на него. Проём 9 м вдоль z: обычным бегом не перепрыгнуть, нужен разгон распрыжкой.
+func _build_lower() -> void:
+	var ramp := _material("deck", "deck", {edge_paint = 0.14, edge_wear = 0.6})
+	_layer = UPPER_LAYER | LOWER_LAYER # рампу видно с обоих этажей
+	_wedge(Vector3(RAMP_FOOT, LOWER_FLOOR, -13), Vector3(RAMP_TOP, 0, -4), Vector3.RIGHT, ramp)
+	_layer = LOWER_LAYER
+	var deck := _material("hull", "deck", {side_fit = false, light_color = COLD, light_power = 3.5})
+	var grate := _material("trench", "grate", {edge_paint = 0.14, light_color = COLD, light_power = 2.5})
+	var low := LOWER_FLOOR - 1.0
+	_box(Vector3(-21, low, -32), Vector3(24, LOWER_FLOOR, 32), deck)
+	# У западной стены перед каждыми воротами решётка с жёлтой каймой.
+	var z := -32.0
+	for c: float in DOCKS:
+		_box(Vector3(-24, low, z), Vector3(-21, LOWER_FLOOR, c - 5), deck)
+		_box(Vector3(-24, low, c - 5), Vector3(-21, LOWER_FLOOR, c + 5), grate)
+		z = c + 5
+	_box(Vector3(-24, low, z), Vector3(-21, LOWER_FLOOR, 32), deck)
+	_box(Vector3(-25, low, -33), Vector3(-24, -3, 33), _wall_mat)
+	_box(Vector3(24, low, -33), Vector3(25, -3, 33), _wall_mat)
+	_box(Vector3(-24, low, -33), Vector3(24, -3, -32), _wall_mat)
+	_box(Vector3(-24, low, 32), Vector3(24, -3, 33), _wall_mat)
+	for i in DOCKS.size():
+		var gate := DockGate.new()
+		gate.number = i + 1
+		gate.bare = bare
+		gate.layers = LOWER_LAYER | WORLD_LAYER
+		gate.position = Vector3(-24, LOWER_FLOOR, DOCKS[i])
+		gate.rotation.y = PI / 2
+		add_child(gate)
+	_layer = UPPER_LAYER
+
+
+## Кусок плиты: тело одно, а снизу вместо палубы потолок с балками и лампами.
+func _slab(a: Vector3, b: Vector3, mat: Material) -> void:
+	var size := b - a
+	var body := StaticBody3D.new()
+	body.position = (a + b) * 0.5
+	if mat:
+		body.set_meta("surface", mat.get_meta("surface"))
+	var shape := BoxShape3D.new()
+	shape.size = size
+	var col := CollisionShape3D.new()
+	col.shape = shape
+	body.add_child(col)
+	add_child(body)
+	const SKIN := 0.02
+	for row: Array in [[a.y + SKIN, b.y, mat, UPPER_LAYER], [a.y, a.y + SKIN, _wall_mat, LOWER_LAYER]]:
+		var part := Vector3(size.x, row[1] - row[0], size.z)
+		var mesh := BoxMesh.new()
+		mesh.size = part
+		var at := Vector3(body.position.x, (row[0] + row[1]) * 0.5, body.position.z)
+		_skin(body, mesh, at - body.position, at - part * 0.5, part, row[2], row[3])
 
 
 func _build_platforms() -> void:
@@ -127,12 +268,32 @@ func _build_navigation() -> void:
 	mesh.agent_height = 2.0
 	mesh.agent_max_climb = 0.5
 	mesh.agent_max_slope = 45.0
-	mesh.filter_baking_aabb = AABB(Vector3(-25, -4, -33), Vector3(50, 14, 66))
+	mesh.filter_baking_aabb = AABB(Vector3(-25, -15.5, -43.5), Vector3(50, 25.5, 76.5))
 	add_to_group(&"level")
 	var region := NavigationRegion3D.new()
 	region.navigation_mesh = mesh
 	add_child(region)
-	region.bake_navigation_mesh(false)
+	var source := NavigationMeshSourceGeometryData3D.new()
+	NavigationServer3D.parse_source_geometry_data(mesh, source, self)
+	# Клин внутри пустой: без этого на нижнем полу под рампой вырастет остров, куда не попасть.
+	var slope := -LOWER_FLOOR / (RAMP_TOP - RAMP_FOOT)
+	for x in range(int(RAMP_FOOT) + 4, int(RAMP_TOP), 2):
+		_carve(source, x, -12.9, x + 2, -4.1, LOWER_FLOOR - 0.5, (x - RAMP_FOOT) * slope - 0.1)
+	# У подножия бок клина чуть выше шага: по навигации там можно, ногами нельзя.
+	# Вырезаем углы, чтобы боты заходили только с торца, не срезая сбоку.
+	_carve(source, RAMP_FOOT - 1, -14.5, RAMP_FOOT + 4, -12.25, LOWER_FLOOR - 0.5, 2.6) # нижняя рампа
+	_carve(source, RAMP_FOOT - 1, -4.75, RAMP_FOOT + 4, -2.5, LOWER_FLOOR - 0.5, 2.6)
+	_carve(source, 9, -13.75, 11.25, -12.5, -2.5, 3.0) # и у верха нижней
+	_carve(source, 9, -4.5, 11.25, -3.25, -2.5, 3.0)
+	_carve(source, 14.5, -10.5, 16.75, -6, -0.5, 3.0) # длинная рампа: мимо неё выходят с нижней
+	_carve(source, 12, -37.5, 16, -35.25, 2.5, 2.5) # съезд в коридоре
+	NavigationServer3D.bake_from_source_geometry_data(mesh, source)
+	region.navigation_mesh = mesh
+
+
+## Убрать прямоугольник из навигации: от высоты from на height вверх.
+func _carve(source: NavigationMeshSourceGeometryData3D, x0: float, z0: float, x1: float, z1: float, from: float, height: float) -> void:
+	source.add_projected_obstruction(PackedVector3Array([Vector3(x0, 0, z0), Vector3(x1, 0, z0), Vector3(x1, 0, z1), Vector3(x0, 0, z1)]), from, height, true)
 
 
 func _build_light() -> void:
@@ -161,15 +322,27 @@ func _build_light() -> void:
 	for z: float in [-20.0, -4.0, 12.0, 28.0]:
 		for x: float in [-12.0, 12.0]:
 			_spot(Vector3(x, 13.7, z), COLD, 22.0)
+	# Нижний ангар: холодный свет под лампами потолка. Без теней: там пусто, а игра идёт и на ноутбуке.
+	for z: float in [-20.0, -4.0, 12.0, 28.0]:
+		for x: float in [-12.0, 12.0]:
+			# У верха рампы лампу отодвигаем от проёма: иначе она внутри клина.
+			_spot(Vector3(x, -3.3, -2.0 if x > 0.0 and z == -4.0 else z), COLD, 14.0, LOWER_MASK, false)
+	for z: float in [-18.0, 14.0]:
+		_fill(Vector3(0, -7, z), COLD, 1.8, 26.0, LOWER_MASK)
 	# Отражённый свет: тёплый у контейнеров, холодный у старта. Без теней.
 	_fill(Vector3(0, 8, 20), COLD, 1.6, 22.0)
 	_fill(Vector3(0, 7, -24), WARM, 3.2, 20.0)
 	_fill(Vector3(-21, 4, 2), WARM, 1.6, 11.0)
 	_fill(Vector3(21, 4, 2), COLD, 1.6, 11.0)
-	# Аварийный свет траншеи.
-	_fill(Vector3(-3, -1.2, -8.5), ALARM, 2.2, 8.0)
-	_fill(Vector3(4, -1.2, -8.5), ALARM, 2.2, 8.0)
-	_fill(Vector3(11, 0.4, -8.5), ALARM, 1.5, 6.0)
+	# Коридор: холодный свет вдоль, тёплый у ворот. Без теней.
+	for x: float in [-12.0, 0.0, 12.0]:
+		_fill(Vector3(x, 7, -38), COLD, 2.6, 11.0)
+	_fill(Vector3(-20, 6.5, -36), WARM, 2.0, 8.0)
+	_fill(Vector3(20, 6.8, -37), WARM, 2.0, 8.0)
+	# Аварийный свет проёма.
+	_fill(Vector3(-3, -1.5, -8.5), ALARM, 2.2, 8.0)
+	_fill(Vector3(3, -1.5, -8.5), ALARM, 2.2, 8.0)
+	_fill(Vector3(9, -0.4, -8.5), ALARM, 1.5, 6.0)
 
 	# Металлу нужно, что отражать: отсек снимается один раз при загрузке.
 	var probe := ReflectionProbe.new()
@@ -181,7 +354,19 @@ func _build_light() -> void:
 	probe.ambient_mode = ReflectionProbe.AMBIENT_DISABLED
 	probe.max_distance = 80.0
 	probe.cull_mask = WORLD_LAYER
+	probe.reflection_mask = UPPER_MASK
 	add_child(probe)
+	# Коридору свои отражения.
+	var hall := probe.duplicate() as ReflectionProbe
+	hall.position = Vector3(0, 5.5, -37.5)
+	hall.size = Vector3(48.2, 5.2, 9.2)
+	hall.origin_offset = Vector3.ZERO
+	add_child(hall)
+	var below := hall.duplicate() as ReflectionProbe
+	below.position = Vector3(0, -8.5, 0)
+	below.size = Vector3(50, 11.2, 66)
+	below.reflection_mask = LOWER_MASK
+	add_child(below)
 
 
 func _build_signs() -> void:
@@ -208,7 +393,7 @@ func _sign(id: String, pos: Vector3, size: Vector2, turn := 0.0) -> void:
 	add_child(d)
 
 
-func _spot(pos: Vector3, color: Color, energy: float) -> void:
+func _spot(pos: Vector3, color: Color, energy: float, mask := 0xFFFFF, shadow := true) -> void:
 	var light := SpotLight3D.new()
 	light.position = pos
 	light.rotation.x = -PI / 2
@@ -219,17 +404,19 @@ func _spot(pos: Vector3, color: Color, energy: float) -> void:
 	light.light_color = color
 	light.light_energy = energy
 	light.light_size = 0.4
-	light.shadow_enabled = true
+	light.shadow_enabled = shadow
+	light.light_cull_mask = mask
 	add_child(light)
 
 
-func _fill(pos: Vector3, color: Color, energy: float, reach: float) -> void:
+func _fill(pos: Vector3, color: Color, energy: float, reach: float, mask := UPPER_MASK) -> void:
 	var light := OmniLight3D.new()
 	light.position = pos
 	light.light_color = color
 	light.light_energy = energy
 	light.light_specular = 0.2
 	light.omni_range = reach
+	light.light_cull_mask = mask
 	add_child(light)
 
 
@@ -318,14 +505,20 @@ func _solid(mesh: Mesh, shape: Shape3D, pos: Vector3, mat: Material, size: Vecto
 	body.position = pos
 	if mat:
 		body.set_meta("surface", mat.get_meta("surface"))
-	var view := MeshInstance3D.new()
-	view.mesh = mesh
-	view.material_override = mat
-	view.layers = 1 | WORLD_LAYER
-	view.set_instance_shader_parameter("box_min", pos - size * 0.5)
-	view.set_instance_shader_parameter("box_size", size)
 	var col := CollisionShape3D.new()
 	col.shape = shape
-	body.add_child(view)
+	_skin(body, mesh, Vector3.ZERO, pos - size * 0.5, size, mat, _layer)
 	body.add_child(col)
 	add_child(body)
+
+
+## Вид коробки. box_min и size нужны шейдеру для развёртки.
+func _skin(body: Node3D, mesh: Mesh, offset: Vector3, box_min: Vector3, size: Vector3, mat: Material, layer: int) -> void:
+	var view := MeshInstance3D.new()
+	view.mesh = mesh
+	view.position = offset
+	view.material_override = mat
+	view.layers = WORLD_LAYER | layer
+	view.set_instance_shader_parameter("box_min", box_min)
+	view.set_instance_shader_parameter("box_size", size)
+	body.add_child(view)

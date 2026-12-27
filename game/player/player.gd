@@ -54,6 +54,7 @@ var _roll := 0.0
 
 func _ready() -> void:
 	add_to_group("player")
+	add_to_group("fighters") # перед ними открываются ворота
 	collision_mask = 1 | 8 # мир и тела врагов
 	_register_actions()
 	_spawn = global_transform

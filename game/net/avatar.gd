@@ -34,6 +34,7 @@ var _body := Body.new()
 func _ready() -> void:
 	add_to_group("enemies") # боты выбирают противника отсюда
 	add_to_group("player") # а аптечки отсюда
+	add_to_group("fighters") # а ворота отсюда
 	collision_layer = Gunner.BODY_LAYER
 	collision_mask = 1
 	var shape := CylinderShape3D.new()
